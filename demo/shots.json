@@ -104,23 +104,37 @@
     },
     {
       "name": "editor-video",
-      "caption": "Apply a template, open the carousel's pages, then export.",
-      "alt": "A recording of the carousel editor: the cursor applies the dark Stats Highlight template to the first page, opens the pages strip, then opens the Export menu.",
+      "caption": "Scroll through a carousel's pages, apply a template, then export.",
+      "alt": "A recording of the carousel editor: the cursor scrolls down to the dark Checklist page and back, applies the dark Stats Highlight template to the first page, then opens the Export menu.",
       "video": true,
       "path": "/design/a1b2c3d4-0002-4000-8000-000000000002",
       "steps": [
+        {
+          "scroll": {
+            "over": {
+              "x": 760,
+              "y": 520
+            },
+            "by": 735
+          },
+          "seconds": 1.6
+        },
+        {
+          "scroll": {
+            "over": {
+              "x": 760,
+              "y": 520
+            },
+            "by": -735
+          },
+          "seconds": 0.6
+        },
         {
           "click": {
             "text": "Stats Highlight",
             "selector": "button.card"
           },
-          "seconds": 1.5
-        },
-        {
-          "click": {
-            "text": "Pages (2)"
-          },
-          "seconds": 1.5
+          "seconds": 1.8
         },
         {
           "click": {
