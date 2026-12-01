@@ -20,6 +20,7 @@ test("a peer's drag only moves display pixels, and cancellation reveals the stor
   const event = {type: "preview", session: "one"} as const;
   previews.receive({...event, value: JSON.stringify({page: "artboard", layers: [["box", 40, 10, 120, 30]]})});
   assert.equal(previews.bounds("artboard", rect).left, 120);
+  assert.deepEqual(previews.displayPosition("artboard", rect), new Point(120, 30));
   assert.equal(rect.toObject().left, 40);
   canvas.fire("before:render", {ctx: {} as CanvasRenderingContext2D});
   assert.equal(rect.left, 40, "export must use the stored position");
@@ -28,6 +29,7 @@ test("a peer's drag only moves display pixels, and cancellation reveals the stor
   canvas.fire("after:render", {ctx: display});
   assert.deepEqual(rect.getXY(), new Point(40, 10));
   rect.setXY(new Point(60, 10));
+  assert.equal(previews.displayPosition("artboard", rect), undefined);
   canvas.fire("before:render", {ctx: display});
   assert.equal(rect.left, 60, "a newer edit must supersede the preview");
   canvas.fire("after:render", {ctx: display});

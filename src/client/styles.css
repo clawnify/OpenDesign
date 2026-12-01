@@ -116,6 +116,9 @@
   --color-on-accent: var(--on-accent);
   --color-nav-active: var(--nav-active);
   --color-selection: var(--selection);
+  /* Only the hue varies between collaborators. Keep their labels legible on any canvas. */
+  --color-collaborator: oklch(52% 0.15 var(--collaborator-hue));
+  --color-on-collaborator: white;
   --color-info: var(--info);
   --color-info-tint: var(--info-tint);
   --color-info-solid: var(--info-solid);
@@ -155,6 +158,9 @@
   --text-label: 0.8125rem;
   --text-label--line-height: 1.2;
   --text-label--font-weight: 500;
+  --text-collaborator-name: 0.6875rem;
+  --text-collaborator-name--line-height: 1.25;
+  --text-collaborator-name--font-weight: 500;
   --text-button: 0.9375rem;
   --text-button--line-height: 1;
   --text-button--font-weight: 500;

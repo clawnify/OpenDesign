@@ -49,16 +49,22 @@ export class DragPreviews {
     return new Point(layer[3], layer[4]);
   }
 
-  bounds(page: string, object: FabricObject) {
-    const rect = object.getBoundingRect();
+  displayPosition(page: string, object: FabricObject) {
     for (const {move} of this.peers.values()) {
       if (move.page !== page) continue;
       const layer = move.layers.find(([id]) => id === object.get("layerId"));
       if (!layer) continue;
       const next = this.position(object, layer);
-      if (next) return {...rect, left: rect.left + next.x - layer[1], top: rect.top + next.y - layer[2]};
+      if (next) return next;
     }
-    return rect;
+  }
+
+  bounds(page: string, object: FabricObject) {
+    const rect = object.getBoundingRect();
+    const next = this.displayPosition(page, object);
+    if (!next) return rect;
+    const origin = object.getXY();
+    return {...rect, left: rect.left + next.x - origin.x, top: rect.top + next.y - origin.y};
   }
 
   attach(page: string, canvas: Canvas) {
