@@ -4,6 +4,8 @@
 
 [![Deploy with Clawnify](https://app.clawnify.com/deploy-button.svg)](https://app.clawnify.com/deploy?repo=clawnify/OpenDesign)
 
+Part of the [Clawnify v1 library](https://www.clawnify.com/v1/social-media-graphics?utm_source=github&utm_medium=readme&utm_campaign=OpenDesign): working internal apps you add to your workspace and adapt to your business.
+
 A design editor for creating professional social media graphics — LinkedIn posts, quote cards, announcements, and more. Zero cloud dependencies — runs locally with SQLite.
 
 The app is open source. Deploy it to Clawnify to use it from ChatGPT, Claude, or other MCP-compatible AI chats through the Clawnify connector.
