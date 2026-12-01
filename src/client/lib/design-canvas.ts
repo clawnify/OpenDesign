@@ -1,4 +1,4 @@
-import { Canvas, FabricObject, Rect, Triangle } from "fabric";
+import { Canvas, FabricObject, type Point, Rect, Triangle } from "fabric";
 import { same } from "../../shared/canvas-merge";
 
 const transformDefaults = {left: 0, top: 0, scaleX: 1, scaleY: 1, width: 0, height: 0};
@@ -33,18 +33,27 @@ function frame({start, from, to}: Motion, now: number): Geometry {
 export class DesignCanvas extends Canvas {
   private readonly motions = new Map<FabricObject, Motion>();
 
+  constructor(el: HTMLCanvasElement, options: ConstructorParameters<typeof Canvas>[1],
+    private readonly dragPosition?: (object: FabricObject) => Point | undefined) {
+    super(el, options);
+  }
+
   moveLayer(object: FabricObject, geometry: Geometry) {
     const now = performance.now();
     const previous = this.motions.get(object);
     const from = previous ? frame(previous, now) : {};
+    // A collaborator may already have watched the drag to its destination.
+    const visible = this.dragPosition?.(object);
+    if (visible) { from.left = visible.x; from.top = visible.y; }
     const to = {...previous?.to, ...geometry};
-    for (const key of Object.keys(to) as Key[]) from[key] ??= object[key];
+    const keys = Object.keys(to) as Key[];
+    for (const key of keys) from[key] ??= object[key];
 
     object.set(geometry);
     object.setCoords();
-    for (const key of Object.keys(to) as Key[]) to[key] = object[key];
+    for (const key of keys) to[key] = object[key];
     // Commit immediately. Only the on-screen paint uses an intermediate frame.
-    if (this.getActiveObjects().includes(object) || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (keys.every(key => from[key] === to[key]) || this.getActiveObjects().includes(object) || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       this.motions.delete(object);
     } else {
       this.motions.set(object, {start: now, from, to});

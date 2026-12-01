@@ -34,7 +34,7 @@ export function PageCanvas({revision, ...props}: PageCanvasProps & {revision: nu
 }
 
 function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: PageCanvasProps & {saved: {current: SavedSelection}}) {
-  const { registerCanvas, unregisterCanvas, canvasReady, pageView, editors, activePageId, zoom } = useEditor();
+  const { dragPreviews, registerCanvas, unregisterCanvas, canvasReady, pageView, editors, activePageId, zoom } = useEditor();
   const canvasElRef = useRef<HTMLCanvasElement>(null);
   const fabricRef = useRef<fabric.Canvas | null>(null);
   const [markers, setMarkers] = useState<{id: string; name: string; hue: number; labelRow: number; left: number; top: number; width: number; height: number}[]>([]);
@@ -53,7 +53,7 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
       preserveObjectStacking: true,
       selection: true,
       controlsAboveOverlay: true,
-    });
+    }, object => dragPreviews.displayPosition(page.id, object));
 
     // Retina rendering
     const dpr = window.devicePixelRatio || 1;
@@ -169,9 +169,11 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
     // Load page content
     const initial = pageView(page.id)?.json ?? page.canvas_json;
     let disposed = false;
+    let stopDrag: (() => void) | undefined;
     let stopPagePreview: (() => void) | undefined;
     const ready = () => {
       stopPagePreview = registerCanvas(page.id, c);
+      stopDrag = dragPreviews.attach(page.id, c);
       canvasReady(page, JSON.stringify(c.toJSON()), initial || "{}");
     };
     if (initial && initial !== "{}") {
@@ -212,6 +214,7 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
 
     return () => {
       stopWatchingDrag?.();
+      stopDrag?.();
       stopPagePreview?.();
       disposed = true;
       const object = c.getActiveObject();
@@ -242,7 +245,7 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
       const next = selected.flatMap(({target, marker}) => {
         if (target === page.id) return [{...marker, left: 0, top: 0, width, height}];
         const layer = canvas.getObjects().find(object => page.id + ":" + object.get("layerId") === target);
-        return layer ? [{...marker, ...layer.getBoundingRect()}] : [];
+        return layer ? [{...marker, ...dragPreviews.bounds(page.id, layer)}] : [];
       });
       setMarkers(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
     };
@@ -273,7 +276,7 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
       <div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
         {markers.map(m => <div key={m.id} data-collaborator={m.name} class="absolute border-2 border-collaborator"
           style={{"--collaborator-hue": m.hue, left: m.left * zoom, top: m.top * zoom, width: m.width * zoom, height: m.height * zoom}}>
-          <span class="absolute left-0 top-0 whitespace-nowrap rounded-br-xs bg-collaborator px-1 text-label text-on-collaborator"
+          <span class="absolute left-0 top-0 whitespace-nowrap rounded-br-xs bg-collaborator px-1 text-collaborator-name text-on-collaborator"
             style={{transform: `translateY(${m.labelRow * 100}%)`}}>{m.name}</span>
         </div>)}
       </div>

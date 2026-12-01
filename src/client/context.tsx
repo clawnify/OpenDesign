@@ -1,3 +1,4 @@
+import type { DragPreviews } from "./lib/drag-previews";
 import { createContext } from "preact";
 import { useContext } from "preact/hooks";
 import type { Design, Template, Page, BrandKit, CustomFont } from "./types";
@@ -35,6 +36,7 @@ export interface EditorContextValue {
   importFont: (file: File) => Promise<string>;
 
   // Canvas (multi-canvas)
+  dragPreviews: DragPreviews;
   registerCanvas: (pageId: string, canvas: DesignCanvas) => () => void;
   unregisterCanvas: (pageId: string) => void;
   setActiveCanvas: (pageId: string) => void;
@@ -90,9 +92,7 @@ export interface EditorContextValue {
   renameDesign: (id: string, name: string) => Promise<void>;
   setDesignTemplate: (id: string, on: boolean) => Promise<void>;
   saving: boolean;
-  saveStatus: "saved" | "pending" | "saving" | "error";
-  autoSave: boolean;
-  setAutoSave: (enabled: boolean) => void;
+  saveStatus: "saved" | "pending" | "saving" | "conflict" | "error";
 
   pageView: (id: string) => {key: number; json: string} | undefined;
   canvasReady: (page: Page, rendered: string, draft: string) => void;

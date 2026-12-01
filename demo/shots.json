@@ -101,6 +101,49 @@
       "caption": "Landscape posts at LinkedIn's own size, 1200 by 627.",
       "alt": "A landscape open-day announcement open in the editor.",
       "path": "/design/a1b2c3d4-0001-4000-8000-000000000001"
+    },
+    {
+      "name": "editor-video",
+      "caption": "Scroll through a carousel's pages, apply a template, then export.",
+      "alt": "A recording of the carousel editor: the cursor scrolls down to the dark Checklist page and back, applies the dark Stats Highlight template to the first page, then opens the Export menu.",
+      "video": true,
+      "path": "/design/a1b2c3d4-0002-4000-8000-000000000002",
+      "steps": [
+        {
+          "scroll": {
+            "over": {
+              "x": 760,
+              "y": 520
+            },
+            "by": 735
+          },
+          "seconds": 1.6
+        },
+        {
+          "scroll": {
+            "over": {
+              "x": 760,
+              "y": 520
+            },
+            "by": -735
+          },
+          "seconds": 0.6
+        },
+        {
+          "click": {
+            "text": "Stats Highlight",
+            "selector": "button.card"
+          },
+          "seconds": 1.8
+        },
+        {
+          "click": {
+            "text": "Export",
+            "selector": "button"
+          },
+          "seconds": 2
+        }
+      ]
     }
   ]
 }
