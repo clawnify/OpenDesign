@@ -112,7 +112,7 @@ export function Toolbar() {
   };
 
   return (
-    <div class="editor-toolbar flex h-14 items-center justify-between gap-3 px-3 bg-surface border-b border-border shrink-0">
+    <div class="editor-toolbar flex h-10 items-center justify-between gap-3 px-3 bg-surface border-b border-border shrink-0">
       {/* Left: Home + Design name + Canvas size */}
       <div class="editor-toolbar-title flex items-center gap-3">
         <button
@@ -124,7 +124,7 @@ export function Toolbar() {
           <Home size={16} />
         </button>
         {activeDesign && (
-          <div class="flex min-w-0 flex-col justify-center">
+          <div class="flex min-w-0 items-baseline gap-2">
             {editingName ? (
               <input
                 class="field h-7 w-48"

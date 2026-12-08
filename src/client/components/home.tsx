@@ -54,10 +54,10 @@ export function Home({
   return (
     <div class="h-full overflow-y-auto bg-background">
       {/* Header */}
-      <div class="bg-surface border-b border-border">
-        <div class="max-w-[80rem] mx-auto h-14 px-6 flex items-center justify-between">
+      <div class="h-10 bg-surface border-b border-border">
+        <div class="max-w-[80rem] mx-auto h-full px-6 flex items-center justify-between">
           <div class="flex items-baseline gap-2">
-            <h1 class="text-heading-1 text-foreground m-0">Designs</h1>
+            <h1 class="text-sm font-semibold text-foreground m-0">Designs</h1>
             <p class="text-body-sm text-muted tabular-nums m-0">
               {designs.length} design{designs.length !== 1 ? "s" : ""}
             </p>
