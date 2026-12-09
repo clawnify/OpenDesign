@@ -54,6 +54,9 @@ export interface EditorContextValue {
   addText: (preset: "heading" | "subheading" | "body") => void;
   addShape: (type: "rect" | "circle" | "line" | "triangle") => void;
   addImage: (url: string) => void;
+  splitSelectedImage: () => Promise<void>;
+  splitting: boolean;
+  splitError: string | null;
   setBackground: (type: "color" | "gradient" | "image", value: string) => void;
   updateSelectedObject: (props: Record<string, unknown>) => void;
   changeLayer: (action: "front" | "forward" | "backward" | "back") => void;

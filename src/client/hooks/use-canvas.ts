@@ -9,6 +9,8 @@ import { reflowCanvas, type Dimensions } from "../resize";
 import { buildColorMap, brandFontFor, isHex } from "../lib/brand";
 import { moveToPage, pageUnderObject, watchPagePreview } from "../lib/page-drag";
 import { downloadDataURL, exportPagesToPDF, renderPageToPNG, slugify } from "../lib/export";
+import { SPLIT_MAX_EDGE, alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION, type Bounds } from "../lib/layers";
+import { api } from "../api";
 
 const MAX_HISTORY = 50;
 
@@ -309,6 +311,114 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     },
     [getActiveCanvas, canvasWidth, canvasHeight]
   );
+
+  // ── Split into layers ───────────────────────────────────────────────
+
+  const [splitting, setSplitting] = useState(false);
+  const [splitError, setSplitError] = useState<string | null>(null);
+  // An error belongs to the image it was about; a new selection starts clean.
+  useEffect(() => setSplitError(null), [selectedObject]);
+
+  /**
+   * Replace the selected image with the layers the image model splits it into,
+   * in its place in the stack, as one undo step. Waits for the model, which can
+   * take a minute or more; the image stays editable meanwhile, and the result
+   * is dropped if the image was deleted in the meantime.
+   */
+  const splitSelectedImage = useCallback(async () => {
+    const canvas = getActiveCanvas();
+    const pageId = activeCanvasIdRef.current;
+    const image = selectedObject;
+    if (!canvas || !pageId || !(image instanceof fabric.FabricImage) || splitting) return;
+    setSplitting(true);
+    setSplitError(null);
+    try {
+      const element = image.getElement() as HTMLImageElement;
+      const width = image.width || element.naturalWidth;
+      const height = image.height || element.naturalHeight;
+      // The model answers at about 2K, so a larger image only costs upload size
+      // (a 12 MP photo as PNG would pass the 15 MB limit). Layers are placed by
+      // ratio to the image, so the sent size does not affect placement.
+      const fit = Math.min(1, SPLIT_MAX_EDGE / Math.max(width, height));
+      const draw = document.createElement("canvas");
+      draw.width = Math.round(width * fit);
+      draw.height = Math.round(height * fit);
+      draw.getContext("2d")!.drawImage(element, image.cropX || 0, image.cropY || 0, width, height, 0, 0, draw.width, draw.height);
+      let source: string;
+      try {
+        source = draw.toDataURL("image/png");
+      } catch {
+        throw new Error("This image comes from another site and can't be read. Upload it, then split it.");
+      }
+      const { layers } = await api<{ layers: { url: string; background: boolean }[] }>(
+        "POST", "/api/layers/split", { image: source, name: "Split image" },
+      );
+      const sourcePixels = { data: draw.getContext("2d")!.getImageData(0, 0, draw.width, draw.height).data, width: draw.width, height: draw.height };
+      const loaded = await Promise.all(layers.map(async ({ url, background }) => {
+        const layer = await fabric.FabricImage.fromURL(url, { crossOrigin: "anonymous" });
+        const el = layer.getElement() as HTMLImageElement;
+        const w = el.naturalWidth, h = el.naturalHeight;
+        if (background) return { layer, w, h, box: { x: 0, y: 0, width: w, height: h } as Bounds, background };
+        const read = document.createElement("canvas");
+        read.width = w;
+        read.height = h;
+        const ctx = read.getContext("2d", { willReadFrequently: true })!;
+        ctx.drawImage(el, 0, 0);
+        const data = ctx.getImageData(0, 0, w, h).data;
+        const box = alphaBounds(data, w, h);
+        if (!box) return null;
+        // A layer the model moved or enlarged would land in the wrong place, and
+        // leaving it out would lose that element: the whole split is refused.
+        if (registration(sourcePixels, { data, width: w, height: h }) < MIN_REGISTRATION) {
+          throw new Error("The image model moved an element while splitting. Try again.");
+        }
+        return { layer, w, h, box, background };
+      }));
+      const kept: NonNullable<(typeof loaded)[number]>[] = [];
+      for (const entry of loaded) {
+        if (entry && !kept.some(other => !other.background && !entry.background && sameBox(other.box, entry.box))) kept.push(entry);
+      }
+      if (!kept.some(entry => !entry.background)) {
+        throw new Error("The image model found nothing to separate from the background. Try another image.");
+      }
+      const placed = kept.map(({ layer, w, h, box }) => {
+        const place = placeLayer(
+          { matrix: image.calcTransformMatrix(), width, height, scaleX: image.scaleX, scaleY: image.scaleY },
+          w, h, box,
+        );
+        layer.set({
+          cropX: box.x, cropY: box.y, width: box.width, height: box.height,
+          scaleX: place.scaleX, scaleY: place.scaleY,
+          angle: image.angle, flipX: image.flipX, flipY: image.flipY,
+          skewX: image.skewX, skewY: image.skewY, opacity: image.opacity,
+        });
+        layer.setPositionByOrigin(new fabric.Point(place.center.x, place.center.y), "center", "center");
+        layer.setCoords();
+        return layer;
+      });
+      const index = canvas.getObjects().indexOf(image);
+      if (index < 0 || canvasMapRef.current.get(pageId) !== canvas) return;
+      isRestoringRef.current.add(pageId);
+      try {
+        canvas.discardActiveObject();
+        canvas.remove(image);
+        canvas.insertAt(index, ...placed);
+      } finally {
+        isRestoringRef.current.delete(pageId);
+      }
+      saveHistory(pageId);
+      if (activeCanvasIdRef.current === pageId) {
+        canvas.setActiveObject(new fabric.ActiveSelection(placed, { canvas }));
+      }
+      canvas.requestRenderAll();
+    } catch (error) {
+      // A gateway timeout answers with an HTML page, which fails to parse as JSON.
+      setSplitError(error instanceof Error && !(error instanceof SyntaxError)
+        ? error.message : "The split didn't finish. Try again.");
+    } finally {
+      setSplitting(false);
+    }
+  }, [getActiveCanvas, selectedObject, splitting, saveHistory]);
 
   // ── Background ──────────────────────────────────────────────────────
 
@@ -749,6 +859,9 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     addText,
     addShape,
     addImage,
+    splitSelectedImage,
+    splitting,
+    splitError,
     setBackground,
     updateSelectedObject,
     changeLayer,

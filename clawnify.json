@@ -37,5 +37,9 @@
     ]
   },
 
+  "env": {
+    "optional": ["OPENROUTER_API_KEY"]
+  },
+
   "agent": "agent.md"
 }

@@ -31,6 +31,7 @@ Unlike Canva or Adobe Express, this runs entirely on your own infrastructure. No
 - **Text editing** — font family, size, weight, alignment, color, line height, letter spacing
 - **Shapes** — rectangles, circles, triangles, lines with fill, stroke, border radius
 - **Image uploads** — drag or choose images to place them on the canvas. Reuse saved images from Uploads in any design.
+- **Split into layers** — select an image and click **Split into layers**: the background and each element (product, text, logo) come back as separate images in their original places, ready to move, swap or delete. Uses Gemini Nano Banana 3 through OpenRouter, so it needs an `OPENROUTER_API_KEY` (on Clawnify it is provided)
 - **Brand kits** — save a palette, a heading/body font pair and your logos, then apply them to any design in one click. Brand swatches appear wherever you pick a color. Kits export and import as plain JSON, so a kit moves between installs or over to a client instead of being stranded in one account
 - **Backgrounds** — solid colors, gradients, uploaded images
 - **Canvas sizes** — LinkedIn Square (1080x1080), LinkedIn Carousel (1080x1350), LinkedIn Landscape (1200x627), LinkedIn Portrait (1200x1500), Instagram Story (1080x1920)
@@ -67,6 +68,12 @@ pnpm run dev
 ```
 
 Open `http://localhost:5173` in your browser. Designs and uploads persist in the local D1 and R2 simulators under `.wrangler/`.
+
+To use **Split into layers** locally, put an [OpenRouter](https://openrouter.ai/keys) key in a `.env` file (it is gitignored) before `pnpm run dev`:
+
+```bash
+echo 'OPENROUTER_API_KEY=sk-or-...' > .env
+```
 
 ### Agent Mode (for coding assistants)
 
