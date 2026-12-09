@@ -412,7 +412,9 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       }
       canvas.requestRenderAll();
     } catch (error) {
-      setSplitError(error instanceof Error ? error.message : "The image could not be split.");
+      // A gateway timeout answers with an HTML page, which fails to parse as JSON.
+      setSplitError(error instanceof Error && !(error instanceof SyntaxError)
+        ? error.message : "The split didn't finish. Try again.");
     } finally {
       setSplitting(false);
     }
