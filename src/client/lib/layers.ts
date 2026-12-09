@@ -66,6 +66,9 @@ export function placeLayer(source: Source, layerWidth: number, layerHeight: numb
   };
 }
 
+/** Longest edge sent to the model for splitting; it answers at about 2K. */
+export const SPLIT_MAX_EDGE = 2048;
+
 export interface Pixels { data: Uint8ClampedArray; width: number; height: number }
 
 /** Below this share of matching pixels, a layer is not where its element was. */

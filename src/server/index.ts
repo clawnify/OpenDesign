@@ -786,7 +786,7 @@ const splitLayers = createRoute({
   method: "post",
   path: "/api/layers/split",
   middleware: [bodyLimit({
-    maxSize: 20 * 1024 * 1024,
+    maxSize: 21 * 1024 * 1024, // 15 MB of image as base64, plus JSON
     onError: (c) => c.json({ error: "Images to split must be at most 15 MB." }, 413),
   })] as const,
   request: {

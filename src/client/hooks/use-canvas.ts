@@ -9,7 +9,7 @@ import { reflowCanvas, type Dimensions } from "../resize";
 import { buildColorMap, brandFontFor, isHex } from "../lib/brand";
 import { moveToPage, pageUnderObject, watchPagePreview } from "../lib/page-drag";
 import { downloadDataURL, exportPagesToPDF, renderPageToPNG, slugify } from "../lib/export";
-import { alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION, type Bounds } from "../lib/layers";
+import { SPLIT_MAX_EDGE, alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION, type Bounds } from "../lib/layers";
 import { api } from "../api";
 
 const MAX_HISTORY = 50;
@@ -336,10 +336,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       const element = image.getElement() as HTMLImageElement;
       const width = image.width || element.naturalWidth;
       const height = image.height || element.naturalHeight;
+      // The model answers at about 2K, so a larger image only costs upload size
+      // (a 12 MP photo as PNG would pass the 15 MB limit). Layers are placed by
+      // ratio to the image, so the sent size does not affect placement.
+      const fit = Math.min(1, SPLIT_MAX_EDGE / Math.max(width, height));
       const draw = document.createElement("canvas");
-      draw.width = width;
-      draw.height = height;
-      draw.getContext("2d")!.drawImage(element, image.cropX || 0, image.cropY || 0, width, height, 0, 0, width, height);
+      draw.width = Math.round(width * fit);
+      draw.height = Math.round(height * fit);
+      draw.getContext("2d")!.drawImage(element, image.cropX || 0, image.cropY || 0, width, height, 0, 0, draw.width, draw.height);
       let source: string;
       try {
         source = draw.toDataURL("image/png");
@@ -349,7 +353,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       const { layers } = await api<{ layers: { url: string; background: boolean }[] }>(
         "POST", "/api/layers/split", { image: source, name: "Split image" },
       );
-      const sourcePixels = { data: draw.getContext("2d")!.getImageData(0, 0, width, height).data, width, height };
+      const sourcePixels = { data: draw.getContext("2d")!.getImageData(0, 0, draw.width, draw.height).data, width: draw.width, height: draw.height };
       const loaded = await Promise.all(layers.map(async ({ url, background }) => {
         const layer = await fabric.FabricImage.fromURL(url, { crossOrigin: "anonymous" });
         const el = layer.getElement() as HTMLImageElement;

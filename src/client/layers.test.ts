@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION } from "./lib/layers";
+import { parseDataUrl } from "../server/layers";
 
 function rgba(width: number, height: number, opaque: Array<[number, number, number]>) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -77,4 +78,9 @@ test("registration rejects a layer that moved or enlarged the element", () => {
 test("sameBox spots a repeated element but not neighbours", () => {
   assert.equal(sameBox({ x: 153, y: 602, width: 2253, height: 998 }, { x: 157, y: 602, width: 2245, height: 998 }), true);
   assert.equal(sameBox({ x: 0, y: 0, width: 100, height: 100 }, { x: 50, y: 0, width: 100, height: 100 }), false);
+});
+
+test("parseDataUrl rejects broken base64 instead of throwing", () => {
+  assert.equal(parseDataUrl("data:image/png;base64,AAAAA"), null);
+  assert.deepEqual(parseDataUrl("data:image/png;base64,AAEC")?.bytes, new Uint8Array([0, 1, 2]));
 });
