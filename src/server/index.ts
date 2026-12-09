@@ -5,8 +5,12 @@ import { SEED_TEMPLATES } from "./seed-templates.js";
 import { collectFields, fillPages } from "./fields.js";
 import { bodyLimit } from "hono/body-limit";
 import { renderDesignRoute, renderSavedDesign, type RenderEnv } from "./render-design.js";
+import { parseDataUrl, splitImage, SplitError, SPLIT_TYPES, type LayerImage } from "./layers.js";
 
-type Env = RenderEnv;
+type Env = RenderEnv & { Bindings: RenderEnv["Bindings"] & {
+  /** Resolved by the Clawnify platform from the org's own key or its plan credits. */
+  OPENROUTER_API_KEY?: string;
+} };
 
 import { newPageCanvas } from "../shared/page-background.js";
 import { mergeCanvas, readCanvas } from "../shared/canvas-merge.js";
@@ -774,6 +778,75 @@ app.post("/api/uploads", async (c) => {
   const url = await putUpload(filename, data, mime, file.name.slice(0, 255));
 
   return c.json({ url }, 200);
+});
+
+// ── Split an image into layers ──────────────────────────────────────
+
+const splitLayers = createRoute({
+  method: "post",
+  path: "/api/layers/split",
+  middleware: [bodyLimit({
+    maxSize: 20 * 1024 * 1024,
+    onError: (c) => c.json({ error: "Images to split must be at most 15 MB." }, 413),
+  })] as const,
+  request: {
+    body: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            url: z.string().regex(/^\/api\/uploads\/[a-zA-Z0-9._-]+$/).optional()
+              .describe("An uploaded image, as /api/uploads/{filename}"),
+            image: z.string().startsWith("data:image/").optional()
+              .describe("Or the image itself, as a base64 data URL (PNG, JPEG or WebP)"),
+            name: z.string().max(200).optional().describe("Name the stored layers are listed under"),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "The image split into layers, stored as uploads. The first is the inpainted background, " +
+        "the rest each hold one element on a full-size transparent PNG at its original position, bottom to top. " +
+        "Can take a few minutes.",
+      content: { "application/json": { schema: z.object({
+        layers: z.array(z.object({ url: z.string(), background: z.boolean() })),
+      }) } },
+    },
+    400: { description: "No usable image", content: { "application/json": { schema: ErrorSchema } } },
+    502: { description: "The image model failed or returned one layer", content: { "application/json": { schema: ErrorSchema } } },
+    503: { description: "No OpenRouter key or credits", content: { "application/json": { schema: ErrorSchema } } },
+  },
+});
+
+app.openapi(splitLayers, async (c) => {
+  const { url, image, name } = c.req.valid("json");
+  let source: LayerImage | null = null;
+  if (url) {
+    const stored = await getUpload(url.slice("/api/uploads/".length));
+    if (stored) source = { mime: stored.contentType, bytes: new Uint8Array(stored.data) };
+  } else if (image) {
+    source = parseDataUrl(image);
+  }
+  if (!source || !SPLIT_TYPES.has(source.mime)) {
+    return c.json({ error: "Choose a PNG, JPEG or WebP image to split." }, 400);
+  }
+  if (source.bytes.length > 15 * 1024 * 1024) return c.json({ error: "Images to split must be at most 15 MB." }, 400);
+  try {
+    const layers = await splitImage(c.env.OPENROUTER_API_KEY, source);
+    const label = (name || "Image").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200);
+    const reverseTime = String(Number.MAX_SAFE_INTEGER - Date.now()).padStart(16, "0");
+    const stored = await Promise.all(layers.map(async (layer, i) => {
+      const ext = layer.mime === "image/jpeg" ? "jpg" : layer.mime.split("/")[1];
+      const file = `0-${reverseTime}-${crypto.randomUUID()}.${ext}`;
+      const title = i === 0 ? `${label} - background` : `${label} - layer ${i}`;
+      return { url: await putUpload(file, layer.bytes, layer.mime, `${title}.${ext}`), background: i === 0 };
+    }));
+    return c.json({ layers: stored }, 200);
+  } catch (error) {
+    if (error instanceof SplitError) return c.json({ error: error.message }, error.status);
+    throw error;
+  }
 });
 
 app.get("/api/uploads/:filename", async (c) => {

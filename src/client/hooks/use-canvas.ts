@@ -9,6 +9,8 @@ import { reflowCanvas, type Dimensions } from "../resize";
 import { buildColorMap, brandFontFor, isHex } from "../lib/brand";
 import { moveToPage, pageUnderObject, watchPagePreview } from "../lib/page-drag";
 import { downloadDataURL, exportPagesToPDF, renderPageToPNG, slugify } from "../lib/export";
+import { alphaBounds, placeLayer } from "../lib/layers";
+import { api } from "../api";
 
 const MAX_HISTORY = 50;
 
@@ -309,6 +311,95 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     },
     [getActiveCanvas, canvasWidth, canvasHeight]
   );
+
+  // ── Split into layers ───────────────────────────────────────────────
+
+  const [splitting, setSplitting] = useState(false);
+  const [splitError, setSplitError] = useState<string | null>(null);
+  // An error belongs to the image it was about; a new selection starts clean.
+  useEffect(() => setSplitError(null), [selectedObject]);
+
+  /**
+   * Replace the selected image with the layers the image model splits it into,
+   * in its place in the stack, as one undo step. Waits for the model, which can
+   * take a minute or more; the image stays editable meanwhile, and the result
+   * is dropped if the image was deleted in the meantime.
+   */
+  const splitSelectedImage = useCallback(async () => {
+    const canvas = getActiveCanvas();
+    const pageId = activeCanvasIdRef.current;
+    const image = selectedObject;
+    if (!canvas || !pageId || !(image instanceof fabric.FabricImage) || splitting) return;
+    setSplitting(true);
+    setSplitError(null);
+    try {
+      const element = image.getElement() as HTMLImageElement;
+      const width = image.width || element.naturalWidth;
+      const height = image.height || element.naturalHeight;
+      const draw = document.createElement("canvas");
+      draw.width = width;
+      draw.height = height;
+      draw.getContext("2d")!.drawImage(element, image.cropX || 0, image.cropY || 0, width, height, 0, 0, width, height);
+      let source: string;
+      try {
+        source = draw.toDataURL("image/png");
+      } catch {
+        throw new Error("This image comes from another site and can't be read. Upload it, then split it.");
+      }
+      const { layers } = await api<{ layers: { url: string; background: boolean }[] }>(
+        "POST", "/api/layers/split", { image: source, name: "Split image" },
+      );
+      const loaded = await Promise.all(layers.map(async ({ url, background }) => {
+        const layer = await fabric.FabricImage.fromURL(url, { crossOrigin: "anonymous" });
+        const el = layer.getElement() as HTMLImageElement;
+        const w = el.naturalWidth, h = el.naturalHeight;
+        let box = { x: 0, y: 0, width: w, height: h };
+        if (!background) {
+          const read = document.createElement("canvas");
+          read.width = w;
+          read.height = h;
+          const ctx = read.getContext("2d", { willReadFrequently: true })!;
+          ctx.drawImage(el, 0, 0);
+          const covered = alphaBounds(ctx.getImageData(0, 0, w, h).data, w, h);
+          if (!covered) return null;
+          box = covered;
+        }
+        const place = placeLayer(
+          { matrix: image.calcTransformMatrix(), width, height, scaleX: image.scaleX, scaleY: image.scaleY },
+          w, h, box,
+        );
+        layer.set({
+          cropX: box.x, cropY: box.y, width: box.width, height: box.height,
+          scaleX: place.scaleX, scaleY: place.scaleY,
+          angle: image.angle, flipX: image.flipX, flipY: image.flipY,
+          skewX: image.skewX, skewY: image.skewY, opacity: image.opacity,
+        });
+        layer.setPositionByOrigin(new fabric.Point(place.center.x, place.center.y), "center", "center");
+        layer.setCoords();
+        return layer;
+      }));
+      const placed = loaded.filter((layer): layer is fabric.FabricImage => !!layer);
+      const index = canvas.getObjects().indexOf(image);
+      if (index < 0 || canvasMapRef.current.get(pageId) !== canvas) return;
+      isRestoringRef.current.add(pageId);
+      try {
+        canvas.discardActiveObject();
+        canvas.remove(image);
+        canvas.insertAt(index, ...placed);
+      } finally {
+        isRestoringRef.current.delete(pageId);
+      }
+      saveHistory(pageId);
+      if (activeCanvasIdRef.current === pageId) {
+        canvas.setActiveObject(new fabric.ActiveSelection(placed, { canvas }));
+      }
+      canvas.requestRenderAll();
+    } catch (error) {
+      setSplitError(error instanceof Error ? error.message : "The image could not be split.");
+    } finally {
+      setSplitting(false);
+    }
+  }, [getActiveCanvas, selectedObject, splitting, saveHistory]);
 
   // ── Background ──────────────────────────────────────────────────────
 
@@ -749,6 +840,9 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     addText,
     addShape,
     addImage,
+    splitSelectedImage,
+    splitting,
+    splitError,
     setBackground,
     updateSelectedObject,
     changeLayer,

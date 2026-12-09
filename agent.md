@@ -11,6 +11,7 @@ A design editor for creating professional social media graphics, especially Link
 - Brand kits — palette, heading/body fonts and logos, applied to a design in one
   step and portable between installs as JSON (`/api/brand-kits`)
 - Image uploads and placement
+- Split an image into layers: the background and each element become separate, movable images
 - Multiple canvas sizes (1080x1080 square, 1080x1350 carousel, 1200x627 landscape)
 - Multi-page designs exported as one PDF, which is how a LinkedIn carousel is published
 - 2x PNG export, one page or all of them
@@ -69,6 +70,13 @@ Uploaded fonts are stored under a generated family name (`Custom-…`); read
 server-side renderer. Use it for a handful of variants. Do not loop it over a
 large list: every variant becomes a row that `GET /api/designs` returns in full,
 and the user ends up with gallery entries rather than finished graphics.
+
+## Splitting an image into layers
+`POST /api/layers/split` with `{"url": "/api/uploads/{filename}"}` (or `{"image": "data:image/png;base64,..."}`)
+returns `{"layers": [{"url", "background"}]}`, stored as uploads. The first layer is the background with every
+element removed and filled in; each following layer holds one element on a full-size transparent PNG at its
+original position, bottom to top. Stack them in that order at the original image's place and size to rebuild
+it. It can take a minute or more, and needs the app's `OPENROUTER_API_KEY` (Clawnify provides it).
 
 ## When to use this template
 Use this template when the user wants to:

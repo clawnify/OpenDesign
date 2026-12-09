@@ -14,6 +14,7 @@ import {
   ArrowDown,
   ArrowUpToLine,
   ArrowDownToLine,
+  Layers,
 } from "lucide-preact";
 import * as fabric from "fabric";
 import { useEditor } from "../context";
@@ -138,8 +139,10 @@ function FieldNameInput({
 }
 
 export function RightSidebar() {
-  const { selectedObject, updateSelectedObject, changeLayer, deleteSelected, canvas, setBackground, canvasWidth, canvasHeight } =
-    useEditor();
+  const {
+    selectedObject, updateSelectedObject, changeLayer, deleteSelected, canvas, setBackground, canvasWidth, canvasHeight,
+    splitSelectedImage, splitting, splitError,
+  } = useEditor();
 
   const isText = selectedObject instanceof fabric.Textbox || selectedObject instanceof fabric.IText;
   const isImage = selectedObject instanceof fabric.FabricImage;
@@ -527,6 +530,26 @@ export function RightSidebar() {
                 </button>
               </div>
             </div>
+            {/* Only for one image: with several selected, the panel shows the first of them. */}
+            {canvas?.getActiveObjects().length === 1 && <div>
+              <label class="field-label">Layers</label>
+              <button
+                class="btn btn-secondary w-full"
+                onClick={splitSelectedImage}
+                disabled={splitting}
+                aria-describedby="split-layers-status"
+              >
+                <Layers size={14} />
+                {splitting ? "Splitting…" : "Split into layers"}
+              </button>
+              <p id="split-layers-status" class="text-fine mt-1.5 mb-0" role="status" aria-live="polite">
+                {splitError
+                  ? <span class="text-danger">{splitError}</span>
+                  : splitting
+                    ? <span class="text-muted">Separating the background and each element. This can take a minute.</span>
+                    : <span class="text-muted">Puts the background and each element on its own layer you can move.</span>}
+              </p>
+            </div>}
           </>
         )}
 
