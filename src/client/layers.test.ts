@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { alphaBounds, placeLayer } from "./lib/layers";
+import { alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION } from "./lib/layers";
 
 function rgba(width: number, height: number, opaque: Array<[number, number, number]>) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -50,4 +50,31 @@ test("placeLayer follows rotation and flips through the matrix", () => {
   // Flipped horizontally: the left half lands on the right.
   const flipped = { ...source, matrix: [-0.5, 0, 0, 0.5, 300, 150] };
   assert.deepEqual(placeLayer(flipped, 400, 200, { x: 0, y: 0, width: 200, height: 200 }).center, { x: 350, y: 150 });
+});
+
+function solid(width: number, height: number, paint: (x: number, y: number) => [number, number, number, number]) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) data.set(paint(x, y), (y * width + x) * 4);
+  return { data, width, height };
+}
+
+// Source: a red square at (10..19, 10..19) on white, 40x40.
+const red = (x: number, y: number) => x >= 10 && x < 20 && y >= 10 && y < 20;
+const sourcePixels = solid(40, 40, (x, y) => red(x, y) ? [220, 20, 20, 255] : [255, 255, 255, 255]);
+
+test("registration accepts a layer that keeps the element in place, at any resolution", () => {
+  const inPlace = solid(80, 80, (x, y) => red(x / 2, y / 2) ? [220, 20, 20, 255] : [0, 0, 0, 0]);
+  assert.equal(registration(sourcePixels, inPlace), 1);
+});
+
+test("registration rejects a layer that moved or enlarged the element", () => {
+  const moved = solid(40, 40, (x, y) => red(x - 15, y - 15) ? [220, 20, 20, 255] : [0, 0, 0, 0]);
+  assert.ok(registration(sourcePixels, moved) < MIN_REGISTRATION);
+  const enlarged = solid(40, 40, (x, y) => x >= 5 && x < 35 && y >= 5 && y < 35 ? [220, 20, 20, 255] : [0, 0, 0, 0]);
+  assert.ok(registration(sourcePixels, enlarged) < MIN_REGISTRATION);
+});
+
+test("sameBox spots a repeated element but not neighbours", () => {
+  assert.equal(sameBox({ x: 153, y: 602, width: 2253, height: 998 }, { x: 157, y: 602, width: 2245, height: 998 }), true);
+  assert.equal(sameBox({ x: 0, y: 0, width: 100, height: 100 }, { x: 50, y: 0, width: 100, height: 100 }), false);
 });

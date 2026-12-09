@@ -9,12 +9,15 @@ const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
 /** A complex split can take several minutes. */
 const TIMEOUT_MS = 300_000;
 
+// Naming the layers keeps the model to the original positions; an open-ended
+// "one layer per element" let it enlarge and re-centre elements, and repeat them.
 const PROMPT =
   "Decompose this image into separate full-canvas registered layers, keeping every element at its EXACT original " +
-  "pixel coordinates and scale (do not re-center, enlarge, or crop any layer). Return the layers as separate PNG " +
-  "images, bottom to top: first the clean, fully inpainted background with every foreground subject, text and graphic " +
-  "removed; then one layer for each distinct foreground subject, block of text, logo or graphic, each isolated on a " +
-  "transparent background. Use at most 5 foreground layers, grouping small related elements together.";
+  "pixel coordinates and scale (do not re-center, enlarge, crop or duplicate any layer). Return each layer as a " +
+  "separate PNG image, in this order: (1) the clean, fully inpainted background with all foreground elements and " +
+  "text removed, (2) the main subject, product, photo or illustration isolated on a transparent background, " +
+  "(3) all headline and body text isolated on a transparent background, (4) any logo, icon or small graphic isolated " +
+  "on a transparent background. Leave out a layer the image has nothing for.";
 
 export const SPLIT_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
@@ -62,6 +65,8 @@ export async function splitImage(apiKey: string | undefined, image: LayerImage):
           ],
         }],
         image_config: { image_size: "2K" },
+        // Google recommends high thinking for tight spatial registration.
+        reasoning: { effort: "high" },
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

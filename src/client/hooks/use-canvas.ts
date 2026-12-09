@@ -9,7 +9,7 @@ import { reflowCanvas, type Dimensions } from "../resize";
 import { buildColorMap, brandFontFor, isHex } from "../lib/brand";
 import { moveToPage, pageUnderObject, watchPagePreview } from "../lib/page-drag";
 import { downloadDataURL, exportPagesToPDF, renderPageToPNG, slugify } from "../lib/export";
-import { alphaBounds, placeLayer } from "../lib/layers";
+import { alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION, type Bounds } from "../lib/layers";
 import { api } from "../api";
 
 const MAX_HISTORY = 50;
@@ -349,21 +349,35 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       const { layers } = await api<{ layers: { url: string; background: boolean }[] }>(
         "POST", "/api/layers/split", { image: source, name: "Split image" },
       );
+      const sourcePixels = { data: draw.getContext("2d")!.getImageData(0, 0, width, height).data, width, height };
       const loaded = await Promise.all(layers.map(async ({ url, background }) => {
         const layer = await fabric.FabricImage.fromURL(url, { crossOrigin: "anonymous" });
         const el = layer.getElement() as HTMLImageElement;
         const w = el.naturalWidth, h = el.naturalHeight;
-        let box = { x: 0, y: 0, width: w, height: h };
-        if (!background) {
-          const read = document.createElement("canvas");
-          read.width = w;
-          read.height = h;
-          const ctx = read.getContext("2d", { willReadFrequently: true })!;
-          ctx.drawImage(el, 0, 0);
-          const covered = alphaBounds(ctx.getImageData(0, 0, w, h).data, w, h);
-          if (!covered) return null;
-          box = covered;
+        if (background) return { layer, w, h, box: { x: 0, y: 0, width: w, height: h } as Bounds, background };
+        const read = document.createElement("canvas");
+        read.width = w;
+        read.height = h;
+        const ctx = read.getContext("2d", { willReadFrequently: true })!;
+        ctx.drawImage(el, 0, 0);
+        const data = ctx.getImageData(0, 0, w, h).data;
+        const box = alphaBounds(data, w, h);
+        if (!box) return null;
+        // A layer the model moved or enlarged would land in the wrong place, and
+        // leaving it out would lose that element: the whole split is refused.
+        if (registration(sourcePixels, { data, width: w, height: h }) < MIN_REGISTRATION) {
+          throw new Error("The image model moved an element while splitting. Try again.");
         }
+        return { layer, w, h, box, background };
+      }));
+      const kept: NonNullable<(typeof loaded)[number]>[] = [];
+      for (const entry of loaded) {
+        if (entry && !kept.some(other => !other.background && !entry.background && sameBox(other.box, entry.box))) kept.push(entry);
+      }
+      if (!kept.some(entry => !entry.background)) {
+        throw new Error("The image model found nothing to separate from the background. Try another image.");
+      }
+      const placed = kept.map(({ layer, w, h, box }) => {
         const place = placeLayer(
           { matrix: image.calcTransformMatrix(), width, height, scaleX: image.scaleX, scaleY: image.scaleY },
           w, h, box,
@@ -377,8 +391,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         layer.setPositionByOrigin(new fabric.Point(place.center.x, place.center.y), "center", "center");
         layer.setCoords();
         return layer;
-      }));
-      const placed = loaded.filter((layer): layer is fabric.FabricImage => !!layer);
+      });
       const index = canvas.getObjects().indexOf(image);
       if (index < 0 || canvasMapRef.current.get(pageId) !== canvas) return;
       isRestoringRef.current.add(pageId);

@@ -65,3 +65,43 @@ export function placeLayer(source: Source, layerWidth: number, layerHeight: numb
     scaleY: source.scaleY * sy,
   };
 }
+
+export interface Pixels { data: Uint8ClampedArray; width: number; height: number }
+
+/** Below this share of matching pixels, a layer is not where its element was. */
+export const MIN_REGISTRATION = 0.6;
+
+/**
+ * The share of a layer's solid pixels that match the source image at the same
+ * place. The model is asked to keep every element where it was, but it can
+ * enlarge or move one; such a layer would land in the wrong place, so it is
+ * caught here rather than trusted. Parts the element hid behind another stay
+ * below 1 without failing it. Samples at most `maxSamples` pixels.
+ */
+export function registration(source: Pixels, layer: Pixels, maxSamples = 40_000): number {
+  const step = Math.max(1, Math.floor(Math.sqrt((layer.width * layer.height) / maxSamples)));
+  const sx = source.width / layer.width;
+  const sy = source.height / layer.height;
+  let solid = 0, matching = 0;
+  for (let y = 0; y < layer.height; y += step) {
+    for (let x = 0; x < layer.width; x += step) {
+      const i = (y * layer.width + x) * 4;
+      if (layer.data[i + 3] < 128) continue;
+      solid++;
+      const j = (Math.min(source.height - 1, Math.floor(y * sy)) * source.width + Math.min(source.width - 1, Math.floor(x * sx))) * 4;
+      const diff = (Math.abs(layer.data[i] - source.data[j]) + Math.abs(layer.data[i + 1] - source.data[j + 1])
+        + Math.abs(layer.data[i + 2] - source.data[j + 2])) / 3;
+      if (diff < 48) matching++;
+    }
+  }
+  return solid ? matching / solid : 0;
+}
+
+/** Two boxes that cover nearly the same pixels hold the same element twice. */
+export function sameBox(a: Bounds, b: Bounds): boolean {
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+  if (w <= 0 || h <= 0) return false;
+  const overlap = w * h;
+  return overlap / (a.width * a.height + b.width * b.height - overlap) > 0.9;
+}
