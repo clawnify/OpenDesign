@@ -15,10 +15,31 @@ import {
   ArrowUpToLine,
   ArrowDownToLine,
   Layers,
+  Grid2x2,
+  Eraser,
+  Undo2,
+  RotateCcw,
+  Check,
+  X,
+  ArrowLeftRight,
 } from "lucide-preact";
 import * as fabric from "fabric";
 import { useEditor } from "../context";
 import { FontPicker } from "./font-picker";
+import {
+  DEFAULT_IMAGE_COLOR_STATE,
+  extractVectorColors,
+  isDefaultImageColorState,
+  readImageColorState,
+  sampleImageDuotoneColors,
+  type ImageColorState,
+} from "../lib/color-edits";
+import {
+  MIN_BRUSH_SIZE,
+  MAX_BRUSH_SIZE,
+  MIN_PIXEL_SIZE,
+  MAX_PIXEL_SIZE,
+} from "../lib/pixelate-brush";
 
 /**
  * The active kit's colours, offered wherever a colour is chosen. This is what
@@ -138,15 +159,257 @@ function FieldNameInput({
   );
 }
 
+function VectorColorsSection({
+  group,
+  onReplace,
+}: {
+  group: fabric.Group;
+  onReplace: (fromHex: string, toHex: string) => void;
+}) {
+  const colors = extractVectorColors(group);
+  const [activeIndex, setActiveIndex] = useState<number>(0);
+
+  useEffect(() => setActiveIndex(0), [group]);
+
+  if (colors.length === 0) return null;
+  const idx = Math.min(activeIndex, colors.length - 1);
+  const current = colors[idx];
+
+  const applyColor = (next: string) => {
+    if (/^#[0-9a-f]{6}$/i.test(next) && next.toLowerCase() !== current) {
+      onReplace(current, next.toLowerCase());
+    }
+  };
+
+  return (
+    <div>
+      <label class="field-label">Colors</label>
+      <div class="flex flex-wrap gap-1.5 mb-2">
+        {colors.map((color, i) => (
+          <button
+            key={`${color}-${i}`}
+            type="button"
+            class={`swatch w-7 h-7 ${i === idx ? "ring-2 ring-ring ring-offset-1" : ""}`}
+            style={{ background: color }}
+            aria-label={`Edit vector color ${color}`}
+            aria-pressed={i === idx}
+            title={color}
+            onClick={() => setActiveIndex(i)}
+          />
+        ))}
+      </div>
+      <div class="flex items-center gap-2">
+        <input
+          type="color"
+          class="swatch w-8 h-8 shrink-0"
+          aria-label="Selected vector color"
+          value={current}
+          onInput={(e) => applyColor((e.target as HTMLInputElement).value)}
+        />
+        <input
+          type="text"
+          class="field flex-1 font-mono"
+          aria-label="Selected vector color, hex"
+          value={current}
+          onChange={(e) => applyColor((e.target as HTMLInputElement).value.trim())}
+        />
+      </div>
+      <BrandSwatches onPick={applyColor} />
+    </div>
+  );
+}
+
+function ImageColorSection({
+  image,
+  onChange,
+}: {
+  image: fabric.FabricImage;
+  onChange: (next: ImageColorState) => void;
+}) {
+  const state = readImageColorState(image.filters);
+  const [duotoneTarget, setDuotoneTarget] = useState<"dark" | "light">("light");
+  const hasChanges = !isDefaultImageColorState(state);
+
+  const patch = (partial: Partial<ImageColorState>) => onChange({ ...state, ...partial });
+
+  return (
+    <div class="flex flex-col gap-3">
+      <div class="flex items-center justify-between">
+        <label class="field-label mb-0">Color</label>
+        {hasChanges && (
+          <button
+            type="button"
+            class="btn btn-ghost text-fine px-1.5 py-0.5 h-auto"
+            onClick={() => onChange({ ...DEFAULT_IMAGE_COLOR_STATE })}
+          >
+            Reset
+          </button>
+        )}
+      </div>
+
+      <div class="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          class="btn btn-secondary w-full"
+          aria-pressed={state.invert}
+          onClick={() => patch({ invert: !state.invert })}
+        >
+          Invert
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary w-full"
+          aria-pressed={Boolean(state.duotone)}
+          onClick={() => patch({ duotone: state.duotone ? null : sampleImageDuotoneColors(image) })}
+        >
+          Duotone
+        </button>
+      </div>
+
+      {state.duotone && (
+        <div class="p-2.5 rounded-sm bg-surface-sunken flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 flex-1">
+              <input
+                type="color"
+                class={`swatch w-7 h-7 shrink-0 ${duotoneTarget === "dark" ? "ring-2 ring-ring" : ""}`}
+                aria-label="Duotone shadows color"
+                value={state.duotone.dark}
+                onFocus={() => setDuotoneTarget("dark")}
+                onInput={(e) => {
+                  setDuotoneTarget("dark");
+                  patch({ duotone: { ...state.duotone!, dark: (e.target as HTMLInputElement).value } });
+                }}
+              />
+              <span class="text-fine text-muted">Dark</span>
+            </div>
+            <button
+              type="button"
+              class="btn btn-ghost btn-icon"
+              aria-label="Swap duotone colors"
+              title="Swap dark and light"
+              onClick={() =>
+                patch({ duotone: { dark: state.duotone!.light, light: state.duotone!.dark } })
+              }
+            >
+              <ArrowLeftRight size={14} />
+            </button>
+            <div class="flex items-center gap-1.5 flex-1 justify-end">
+              <span class="text-fine text-muted">Light</span>
+              <input
+                type="color"
+                class={`swatch w-7 h-7 shrink-0 ${duotoneTarget === "light" ? "ring-2 ring-ring" : ""}`}
+                aria-label="Duotone highlights color"
+                value={state.duotone.light}
+                onFocus={() => setDuotoneTarget("light")}
+                onInput={(e) => {
+                  setDuotoneTarget("light");
+                  patch({ duotone: { ...state.duotone!, light: (e.target as HTMLInputElement).value } });
+                }}
+              />
+            </div>
+          </div>
+          <BrandSwatches
+            onPick={(color) =>
+              patch({
+                duotone:
+                  duotoneTarget === "dark"
+                    ? { ...state.duotone!, dark: color }
+                    : { ...state.duotone!, light: color },
+              })
+            }
+          />
+        </div>
+      )}
+
+      <div>
+        <label class="field-label flex justify-between">
+          Hue
+          <span class="font-normal text-muted tabular-nums">{Math.round(state.hue * 180)}°</span>
+        </label>
+        <input
+          type="range"
+          min="-1"
+          max="1"
+          step="0.02"
+          class="w-full"
+          aria-label="Hue"
+          value={state.hue}
+          onInput={(e) => patch({ hue: parseFloat((e.target as HTMLInputElement).value) })}
+        />
+      </div>
+
+      <div>
+        <label class="field-label flex justify-between">
+          Brightness
+          <span class="font-normal text-muted tabular-nums">{Math.round(state.brightness * 100)}%</span>
+        </label>
+        <input
+          type="range"
+          min="-0.6"
+          max="0.6"
+          step="0.02"
+          class="w-full"
+          aria-label="Brightness"
+          value={state.brightness}
+          onInput={(e) => patch({ brightness: parseFloat((e.target as HTMLInputElement).value) })}
+        />
+      </div>
+
+      <div>
+        <label class="field-label flex justify-between">
+          Contrast
+          <span class="font-normal text-muted tabular-nums">{Math.round(state.contrast * 100)}%</span>
+        </label>
+        <input
+          type="range"
+          min="-0.6"
+          max="0.6"
+          step="0.02"
+          class="w-full"
+          aria-label="Contrast"
+          value={state.contrast}
+          onInput={(e) => patch({ contrast: parseFloat((e.target as HTMLInputElement).value) })}
+        />
+      </div>
+
+      <div>
+        <label class="field-label flex justify-between">
+          Saturation
+          <span class="font-normal text-muted tabular-nums">{Math.round(state.saturation * 100)}%</span>
+        </label>
+        <input
+          type="range"
+          min="-1"
+          max="1"
+          step="0.02"
+          class="w-full"
+          aria-label="Saturation"
+          value={state.saturation}
+          onInput={(e) => patch({ saturation: parseFloat((e.target as HTMLInputElement).value) })}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function RightSidebar() {
   const {
-    selectedObject, updateSelectedObject, changeLayer, deleteSelected, canvas, setBackground, canvasWidth, canvasHeight,
+    selectedObject, updateSelectedObject, replaceSelectedVectorColor, setSelectedImageColors,
+    changeLayer, deleteSelected, canvas, setBackground, canvasWidth, canvasHeight,
     splitSelectedImage, splitting, splitError,
+    pixelateBrushActive, pixelateMode, setPixelateMode,
+    pixelateBrushSize, setPixelateBrushSize,
+    pixelatePixelSize, setPixelatePixelSize,
+    pixelateStrokeCount, pixelateHasChanges, pixelateApplying, pixelateError,
+    startPixelateBrush, undoPixelateStroke, clearPixelateStrokes,
+    applyPixelateBrush, cancelPixelateBrush,
   } = useEditor();
 
   const isText = selectedObject instanceof fabric.Textbox || selectedObject instanceof fabric.IText;
   const isImage = selectedObject instanceof fabric.FabricImage;
-  const isShape = selectedObject && !isText && !isImage;
+  const isGroup = selectedObject instanceof fabric.Group;
+  const isShape = selectedObject && !isText && !isImage && !isGroup;
   const objects = canvas?.getObjects() ?? [];
   const layerIndex = selectedObject ? objects.indexOf(selectedObject) : -1;
   const layerCount = objects.length;
@@ -154,6 +417,138 @@ export function RightSidebar() {
     typeof canvas?.backgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(canvas.backgroundColor)
       ? canvas.backgroundColor.toLowerCase()
       : "#ffffff";
+
+  if (pixelateBrushActive) {
+    return (
+      <aside class="w-[17.5rem] bg-surface border-l border-border flex flex-col shrink-0 overflow-y-auto">
+        <div class="h-12 px-4 flex items-center justify-between shrink-0">
+          <h2 class="text-heading-3 text-foreground m-0">Pixelate brush</h2>
+          <button
+            type="button"
+            class="btn btn-ghost btn-icon"
+            aria-label="Cancel pixelate brush"
+            title="Cancel (Esc)"
+            disabled={pixelateApplying}
+            onClick={cancelPixelateBrush}
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        <div class="px-4 pb-4 flex flex-col gap-4">
+          <p class="text-fine text-muted m-0">
+            Paint directly on the image to pixelate areas. Use Restore to un-pixelate.
+          </p>
+
+          <div>
+            <label class="field-label">Tool</label>
+            <div class="segmented w-full">
+              <button
+                type="button"
+                class="segmented-item flex-1 w-auto px-2 gap-1.5 text-label"
+                aria-pressed={pixelateMode === "pixelate"}
+                onClick={() => setPixelateMode("pixelate")}
+              >
+                <Grid2x2 size={14} />
+                Pixelate
+              </button>
+              <button
+                type="button"
+                class="segmented-item flex-1 w-auto px-2 gap-1.5 text-label"
+                aria-pressed={pixelateMode === "restore"}
+                onClick={() => setPixelateMode("restore")}
+              >
+                <Eraser size={14} />
+                Restore
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label class="field-label flex justify-between">
+              Brush size
+              <span class="font-normal text-muted tabular-nums">{pixelateBrushSize}px</span>
+            </label>
+            <input
+              type="range"
+              min={MIN_BRUSH_SIZE}
+              max={MAX_BRUSH_SIZE}
+              step={2}
+              class="w-full"
+              aria-label="Brush size"
+              value={pixelateBrushSize}
+              onInput={(e) => setPixelateBrushSize(parseInt((e.target as HTMLInputElement).value, 10))}
+            />
+            <p class="text-fine text-muted mt-1 mb-0">Press [ or ] to resize.</p>
+          </div>
+
+          <div>
+            <label class="field-label flex justify-between">
+              Pixel size
+              <span class="font-normal text-muted tabular-nums">{pixelatePixelSize}px</span>
+            </label>
+            <input
+              type="range"
+              min={MIN_PIXEL_SIZE}
+              max={MAX_PIXEL_SIZE}
+              step={2}
+              class="w-full"
+              aria-label="Pixel size"
+              value={pixelatePixelSize}
+              onInput={(e) => setPixelatePixelSize(parseInt((e.target as HTMLInputElement).value, 10))}
+            />
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              class="btn btn-secondary w-full"
+              disabled={pixelateStrokeCount === 0 || pixelateApplying}
+              onClick={undoPixelateStroke}
+            >
+              <Undo2 size={14} />
+              Undo
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary w-full"
+              disabled={pixelateStrokeCount === 0 || pixelateApplying}
+              onClick={clearPixelateStrokes}
+            >
+              <RotateCcw size={14} />
+              Clear
+            </button>
+          </div>
+
+          {pixelateError && (
+            <p class="text-fine text-danger m-0" role="alert">
+              {pixelateError}
+            </p>
+          )}
+
+          <div class="flex flex-col gap-1.5 pt-2 border-t border-border">
+            <button
+              type="button"
+              class="btn btn-primary w-full"
+              disabled={!pixelateHasChanges || pixelateApplying}
+              onClick={() => void applyPixelateBrush()}
+            >
+              <Check size={14} />
+              {pixelateApplying ? "Applying…" : "Apply"}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary w-full"
+              disabled={pixelateApplying}
+              onClick={cancelPixelateBrush}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </aside>
+    );
+  }
 
   if (!selectedObject) {
     return (
@@ -197,7 +592,7 @@ export function RightSidebar() {
       {/* Header */}
       <div class="h-12 px-4 flex items-center justify-between shrink-0">
         <h2 class="text-heading-3 text-foreground m-0">
-          {isText ? "Text" : isImage ? "Image" : "Shape"}
+          {isText ? "Text" : isImage ? "Image" : isGroup ? "Vector" : "Shape"}
         </h2>
         <div class="flex gap-1">
           <button
@@ -429,6 +824,14 @@ export function RightSidebar() {
           </>
         )}
 
+        {/* ── Vector (SVG group) properties ─────────────────────────── */}
+        {isGroup && (
+          <VectorColorsSection
+            group={selectedObject as fabric.Group}
+            onReplace={replaceSelectedVectorColor}
+          />
+        )}
+
         {/* ── Shape properties ──────────────────────────────────────── */}
         {isShape && (
           <>
@@ -531,6 +934,29 @@ export function RightSidebar() {
               </div>
             </div>
             {/* Only for one image: with several selected, the panel shows the first of them. */}
+            {canvas?.getActiveObjects().length === 1 && (
+              <ImageColorSection
+                image={selectedObject as fabric.FabricImage}
+                onChange={setSelectedImageColors}
+              />
+            )}
+            {canvas?.getActiveObjects().length === 1 && <div>
+              <label class="field-label">Effects</label>
+              <button
+                type="button"
+                class="btn btn-secondary w-full"
+                onClick={startPixelateBrush}
+                disabled={splitting}
+              >
+                <Grid2x2 size={14} />
+                Pixelate brush
+              </button>
+              <p class="text-fine mt-1.5 mb-0" role="status" aria-live="polite">
+                {pixelateError
+                  ? <span class="text-danger">{pixelateError}</span>
+                  : <span class="text-muted">Paint over parts of the image to pixelate them.</span>}
+              </p>
+            </div>}
             {canvas?.getActiveObjects().length === 1 && <div>
               <label class="field-label">Layers</label>
               <button

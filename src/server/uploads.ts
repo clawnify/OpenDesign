@@ -21,12 +21,48 @@ export async function putUpload(filename: string, data: ArrayBuffer | Uint8Array
 export async function listImages(bucket: R2Bucket, cursor?: string) {
   const page = await bucket.list({ cursor, limit: 60, include: ["customMetadata"] });
   const images = page.objects
-    .filter(({ key }) => /^[a-zA-Z0-9._-]+\.(png|jpe?g|gif|webp|svg)$/i.test(key))
+    .filter(({ key }) => !key.startsWith("element-") && /^[a-zA-Z0-9._-]+\.(png|jpe?g|gif|webp|svg)$/i.test(key))
     .map(({ key, customMetadata }) => ({
       name: customMetadata?.name || key,
       url: `/api/uploads/${key}`,
     }));
   return { images, cursor: page.truncated ? page.cursor : null };
+}
+
+export interface StoredElement {
+  name: string;
+  kind: "svg" | "illustration";
+  url: string;
+}
+
+export async function putElement(
+  bucket: R2Bucket,
+  data: ArrayBuffer | Uint8Array,
+  contentType: string,
+  ext: string,
+  name: string,
+  kind: "svg" | "illustration",
+): Promise<StoredElement> {
+  const reverseTime = String(Number.MAX_SAFE_INTEGER - Date.now()).padStart(16, "0");
+  const key = sanitize(`element-0-${reverseTime}-${crypto.randomUUID()}.${ext}`);
+  const cleanName = name.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 100) || (kind === "svg" ? "SVG element" : "Illustration");
+  await bucket.put(key, data, {
+    httpMetadata: { contentType },
+    customMetadata: { name: cleanName, kind },
+  });
+  return { name: cleanName, kind, url: `/api/uploads/${key}` };
+}
+
+export async function listElements(bucket: R2Bucket, cursor?: string) {
+  const page = await bucket.list({ prefix: "element-", cursor, limit: 60, include: ["customMetadata"] });
+  const elements: StoredElement[] = page.objects
+    .filter(({ key }) => /^element-[a-zA-Z0-9._-]+\.(png|jpe?g|gif|webp|svg)$/i.test(key))
+    .map(({ key, customMetadata }) => ({
+      name: customMetadata?.name || key,
+      kind: customMetadata?.kind === "svg" || key.toLowerCase().endsWith(".svg") ? "svg" : "illustration",
+      url: `/api/uploads/${key}`,
+    }));
+  return { elements, cursor: page.truncated ? page.cursor : null };
 }
 
 export async function getUpload(filename: string): Promise<{ data: ArrayBuffer; contentType: string } | null> {

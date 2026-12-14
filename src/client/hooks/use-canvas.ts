@@ -10,6 +10,24 @@ import { buildColorMap, brandFontFor, isHex } from "../lib/brand";
 import { moveToPage, pageUnderObject, watchPagePreview } from "../lib/page-drag";
 import { downloadDataURL, exportPagesToPDF, renderPageToPNG, slugify } from "../lib/export";
 import { SPLIT_MAX_EDGE, alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION, type Bounds } from "../lib/layers";
+import { buildImageFilters, replaceVectorColor, type ImageColorState } from "../lib/color-edits";
+import {
+  DEFAULT_BRUSH_SIZE,
+  DEFAULT_PIXEL_SIZE,
+  MAX_BRUSH_SIZE,
+  MIN_BRUSH_SIZE,
+  brushSizeInImagePixels,
+  buildMosaicBuffer,
+  canvasPointToImagePoint,
+  compositePixelatedPreview,
+  drawStrokeOnMask,
+  hasPixelateStrokes,
+  maskDimensions,
+  pixelGridDimensions,
+  replayStrokesOnMask,
+  type BrushMode,
+  type BrushStroke,
+} from "../lib/pixelate-brush";
 import { api } from "../api";
 
 const MAX_HISTORY = 50;
@@ -74,6 +92,101 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   const [canRedo, setCanRedo] = useState(false);
   const isRestoringRef = useRef<Set<string>>(new Set());
 
+  interface PixelateSession {
+    pageId: string;
+    canvas: DesignCanvas;
+    image: fabric.FabricImage;
+    origElement: CanvasImageSource;
+    origCropX: number;
+    origCropY: number;
+    origWidth: number;
+    origHeight: number;
+    matrix: number[];
+    maskCanvas: HTMLCanvasElement;
+    maskScale: number;
+    previewCanvas: HTMLCanvasElement;
+    mosaicBuffer: HTMLCanvasElement;
+    strokes: BrushStroke[];
+    activeStroke: BrushStroke | null;
+    prevSelection: boolean;
+    prevDefaultCursor: string;
+    prevHoverCursor: string;
+    prevObjectFlags: { obj: fabric.FabricObject; selectable: boolean; evented: boolean }[];
+    lastCursor: { x: number; y: number } | null;
+    detach: () => void;
+  }
+
+  const pixelateSessionRef = useRef<PixelateSession | null>(null);
+  const [pixelateBrushActive, setPixelateBrushActive] = useState(false);
+  const [pixelateMode, setPixelateMode] = useState<BrushMode>("pixelate");
+  const [pixelateBrushSize, setPixelateBrushSize] = useState(DEFAULT_BRUSH_SIZE);
+  const [pixelatePixelSize, setPixelatePixelSize] = useState(DEFAULT_PIXEL_SIZE);
+  const [pixelateStrokeCount, setPixelateStrokeCount] = useState(0);
+  const [pixelateHasChanges, setPixelateHasChanges] = useState(false);
+  const [pixelateApplying, setPixelateApplying] = useState(false);
+  const [pixelateError, setPixelateError] = useState<string | null>(null);
+  const pixelateModeRef = useRef<BrushMode>(pixelateMode);
+  pixelateModeRef.current = pixelateMode;
+  const pixelateBrushSizeRef = useRef<number>(pixelateBrushSize);
+  pixelateBrushSizeRef.current = pixelateBrushSize;
+  const pixelatePixelSizeRef = useRef<number>(pixelatePixelSize);
+  pixelatePixelSizeRef.current = pixelatePixelSize;
+
+  const drawBrushCursor = useCallback((session: PixelateSession, scenePoint: { x: number; y: number } | null) => {
+    const { canvas } = session;
+    const ctx = canvas.getTopContext();
+    canvas.clearContext(ctx);
+    if (!scenePoint) return;
+    const radius = pixelateBrushSizeRef.current / 2;
+    const isRestore = pixelateModeRef.current === "restore";
+    ctx.save();
+    ctx.transform(...canvas.viewportTransform);
+    ctx.beginPath();
+    ctx.arc(scenePoint.x, scenePoint.y, radius, 0, Math.PI * 2);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+    if (isRestore) ctx.setLineDash([6, 4]);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(scenePoint.x, scenePoint.y, radius, 0, Math.PI * 2);
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = "rgba(27, 26, 25, 0.9)";
+    if (isRestore) ctx.setLineDash([6, 4]);
+    ctx.stroke();
+    ctx.restore();
+  }, []);
+
+  const teardownPixelateSession = useCallback((restoreOriginal: boolean, reselect = true) => {
+    const session = pixelateSessionRef.current;
+    if (!session) return;
+    pixelateSessionRef.current = null;
+    session.detach();
+    session.canvas.clearContext(session.canvas.getTopContext());
+    session.canvas.selection = session.prevSelection;
+    session.canvas.defaultCursor = session.prevDefaultCursor;
+    session.canvas.hoverCursor = session.prevHoverCursor;
+    for (const { obj, selectable, evented } of session.prevObjectFlags) {
+      obj.set({ selectable, evented });
+    }
+    if (restoreOriginal) {
+      session.image.setElement(session.origElement as HTMLImageElement, {
+        width: session.origWidth,
+        height: session.origHeight,
+      });
+      session.image.set({ cropX: session.origCropX, cropY: session.origCropY, dirty: true });
+    }
+    if (reselect && session.canvas.getObjects().includes(session.image)) {
+      session.canvas.setActiveObject(session.image);
+      setSelectedObject(session.image);
+    }
+    session.canvas.requestRenderAll();
+    setPixelateBrushActive(false);
+    setPixelateStrokeCount(0);
+    setPixelateHasChanges(false);
+    setPixelateApplying(false);
+  }, []);
+
   // Helper to get the active canvas
   const getActiveCanvas = useCallback((): fabric.Canvas | null => {
     const id = activeCanvasIdRef.current;
@@ -118,6 +231,9 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   }, [updateUndoRedoState]);
 
   const unregisterCanvas = useCallback((pageId: string) => {
+    if (pixelateSessionRef.current?.pageId === pageId) {
+      teardownPixelateSession(true, false);
+    }
     canvasMapRef.current.delete(pageId);
     historyMapRef.current.delete(pageId);
     updateUndoRedoState();
@@ -128,11 +244,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       resizeSnapshotRef.current = null;
       setCanUndoResize(false);
     }
-  }, [updateUndoRedoState]);
+  }, [updateUndoRedoState, teardownPixelateSession]);
 
   const setActiveCanvas = useCallback((pageId: string) => {
     const prevId = activeCanvasIdRef.current;
     if (prevId === pageId) return;
+    if (pixelateSessionRef.current) {
+      teardownPixelateSession(true, false);
+    }
 
     // Clear selection on previous canvas
     if (prevId) {
@@ -147,7 +266,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     setActiveCanvasId(pageId);
     setSelectedObject(null);
     updateUndoRedoState();
-  }, [updateUndoRedoState]);
+  }, [updateUndoRedoState, teardownPixelateSession]);
 
   const registerCanvas = useCallback((pageId: string, canvas: DesignCanvas) => {
     canvasMapRef.current.set(pageId, canvas);
@@ -165,7 +284,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       }
     });
     canvas.on("selection:cleared", () => {
-      if (activeCanvasIdRef.current === pageId) {
+      if (activeCanvasIdRef.current === pageId && !pixelateSessionRef.current) {
         setSelectedObject(null);
       }
     });
@@ -312,6 +431,70 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     [getActiveCanvas, canvasWidth, canvasHeight]
   );
 
+  const addSvg = useCallback(
+    async (svg: string) => {
+      const canvas = getActiveCanvas();
+      if (!canvas) return;
+      const { objects, options } = await fabric.loadSVGFromString(svg);
+      const valid = objects.filter((o): o is fabric.FabricObject => o !== null);
+      if (valid.length === 0) {
+        throw new Error("The generated SVG had no drawable elements.");
+      }
+      const element = fabric.util.groupSVGElements(valid, options);
+      const targetMax = Math.min(canvasWidth, canvasHeight) * 0.35;
+      const w = Math.max(1, element.width || 1);
+      const h = Math.max(1, element.height || 1);
+      const scale = targetMax / Math.max(w, h);
+      element.set({ scaleX: scale, scaleY: scale });
+      element.setPositionByOrigin(new fabric.Point(canvasWidth / 2, canvasHeight / 2), "center", "center");
+      element.setCoords();
+      canvas.add(element);
+      canvas.setActiveObject(element);
+      canvas.requestRenderAll();
+    },
+    [getActiveCanvas, canvasWidth, canvasHeight]
+  );
+
+  /** Add a transparent-background illustration, trimming empty alpha padding
+   *  with Fabric crop so the selection handles hug the artwork tightly. */
+  const addTrimmedImage = useCallback(
+    async (url: string) => {
+      const canvas = getActiveCanvas();
+      if (!canvas) return;
+      const img = await fabric.FabricImage.fromURL(url, { crossOrigin: "anonymous" });
+      const el = img.getElement() as HTMLImageElement;
+      const w = el.naturalWidth || img.width || 1;
+      const h = el.naturalHeight || img.height || 1;
+      try {
+        const probe = document.createElement("canvas");
+        probe.width = w;
+        probe.height = h;
+        const ctx = probe.getContext("2d", { willReadFrequently: true });
+        if (ctx) {
+          ctx.drawImage(el, 0, 0);
+          const box = alphaBounds(ctx.getImageData(0, 0, w, h).data, w, h);
+          if (box) {
+            img.set({ cropX: box.x, cropY: box.y, width: box.width, height: box.height });
+          }
+        }
+      } catch {
+        // Keep full bounds if pixel read fails
+      }
+      const scale = Math.min(
+        (canvasWidth * 0.45) / (img.width || 1),
+        (canvasHeight * 0.45) / (img.height || 1),
+        1
+      );
+      img.set({ scaleX: scale, scaleY: scale });
+      img.setPositionByOrigin(new fabric.Point(canvasWidth / 2, canvasHeight / 2), "center", "center");
+      img.setCoords();
+      canvas.add(img);
+      canvas.setActiveObject(img);
+      canvas.requestRenderAll();
+    },
+    [getActiveCanvas, canvasWidth, canvasHeight]
+  );
+
   // ── Split into layers ───────────────────────────────────────────────
 
   const [splitting, setSplitting] = useState(false);
@@ -420,6 +603,296 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     }
   }, [getActiveCanvas, selectedObject, splitting, saveHistory]);
 
+  // ── Pixelate brush ──────────────────────────────────────────────────
+
+  useEffect(() => setPixelateError(null), [selectedObject]);
+
+  useEffect(() => () => teardownPixelateSession(true, false), [teardownPixelateSession]);
+
+  // Live-update mosaic blockiness when the pixel size slider moves.
+  useEffect(() => {
+    const session = pixelateSessionRef.current;
+    if (!session) return;
+    const grid = pixelGridDimensions(session.origWidth, session.origHeight, pixelatePixelSize, session.matrix);
+    session.mosaicBuffer = buildMosaicBuffer(
+      session.origElement,
+      session.origCropX,
+      session.origCropY,
+      session.origWidth,
+      session.origHeight,
+      grid,
+    );
+    compositePixelatedPreview(
+      session.previewCanvas,
+      session.origElement,
+      session.origCropX,
+      session.origCropY,
+      session.origWidth,
+      session.origHeight,
+      session.mosaicBuffer,
+      session.maskCanvas,
+    );
+    session.image.set({ dirty: true });
+    session.canvas.requestRenderAll();
+  }, [pixelatePixelSize]);
+
+  // Refresh the visible brush ring when size or mode changes via sliders or shortcuts.
+  useEffect(() => {
+    const session = pixelateSessionRef.current;
+    if (session?.lastCursor) drawBrushCursor(session, session.lastCursor);
+  }, [pixelateBrushSize, pixelateMode, drawBrushCursor]);
+
+  const startPixelateBrush = useCallback(() => {
+    const canvas = getActiveCanvas() as DesignCanvas | null;
+    const pageId = activeCanvasIdRef.current;
+    const image = selectedObject;
+    if (!canvas || !pageId || !(image instanceof fabric.FabricImage) || pixelateSessionRef.current) return;
+    if (canvas.getActiveObjects().length !== 1) return;
+
+    setPixelateError(null);
+    const origElement = image.getElement() as HTMLImageElement;
+    const origCropX = image.cropX || 0;
+    const origCropY = image.cropY || 0;
+    const origWidth = Math.max(1, Math.round(image.width || origElement.naturalWidth || 1));
+    const origHeight = Math.max(1, Math.round(image.height || origElement.naturalHeight || 1));
+    const matrix = Array.from(image.calcTransformMatrix());
+
+    // Fail fast if the image is cross-origin tainted so the user never paints
+    // strokes that cannot be exported on Apply.
+    const grid = pixelGridDimensions(origWidth, origHeight, pixelatePixelSizeRef.current, matrix);
+    const mosaicBuffer = buildMosaicBuffer(origElement, origCropX, origCropY, origWidth, origHeight, grid);
+    try {
+      mosaicBuffer.toDataURL("image/png");
+    } catch {
+      setPixelateError("This image comes from another site and can't be edited. Upload it first.");
+      return;
+    }
+
+    const maskInfo = maskDimensions(origWidth, origHeight);
+    const maskCanvas = document.createElement("canvas");
+    maskCanvas.width = maskInfo.width;
+    maskCanvas.height = maskInfo.height;
+
+    const previewCanvas = document.createElement("canvas");
+    previewCanvas.width = origWidth;
+    previewCanvas.height = origHeight;
+    compositePixelatedPreview(
+      previewCanvas, origElement, origCropX, origCropY, origWidth, origHeight, mosaicBuffer, maskCanvas,
+    );
+
+    const prevSelection = canvas.selection;
+    const prevDefaultCursor = canvas.defaultCursor;
+    const prevHoverCursor = canvas.hoverCursor;
+    const prevObjectFlags = canvas.getObjects().map((obj) => ({
+      obj,
+      selectable: Boolean(obj.selectable),
+      evented: Boolean(obj.evented),
+    }));
+
+    const session: PixelateSession = {
+      pageId,
+      canvas,
+      image,
+      origElement,
+      origCropX,
+      origCropY,
+      origWidth,
+      origHeight,
+      matrix,
+      maskCanvas,
+      maskScale: maskInfo.scale,
+      previewCanvas,
+      mosaicBuffer,
+      strokes: [],
+      activeStroke: null,
+      prevSelection,
+      prevDefaultCursor,
+      prevHoverCursor,
+      prevObjectFlags,
+      lastCursor: null,
+      detach: () => {},
+    };
+
+    const refreshPreview = () => {
+      compositePixelatedPreview(
+        session.previewCanvas,
+        session.origElement,
+        session.origCropX,
+        session.origCropY,
+        session.origWidth,
+        session.origHeight,
+        session.mosaicBuffer,
+        session.maskCanvas,
+      );
+      session.image.set({ dirty: true });
+      session.canvas.requestRenderAll();
+    };
+
+    const finishStroke = () => {
+      if (!session.activeStroke) return;
+      session.activeStroke = null;
+      setPixelateStrokeCount(session.strokes.length);
+      setPixelateHasChanges(hasPixelateStrokes(session.strokes));
+    };
+
+    const offDown = canvas.on("mouse:down", (opt) => {
+      const sp = canvas.getScenePoint(opt.e);
+      session.lastCursor = { x: sp.x, y: sp.y };
+      drawBrushCursor(session, session.lastCursor);
+      const pt = canvasPointToImagePoint(sp, session.matrix, session.origWidth, session.origHeight);
+      if (!pt) return;
+      const stroke: BrushStroke = {
+        mode: pixelateModeRef.current,
+        size: brushSizeInImagePixels(pixelateBrushSizeRef.current, session.matrix),
+        points: [pt],
+      };
+      session.strokes.push(stroke);
+      session.activeStroke = stroke;
+      const ctx = session.maskCanvas.getContext("2d");
+      if (ctx) drawStrokeOnMask(ctx, stroke, session.maskScale);
+      refreshPreview();
+    });
+
+    const offMove = canvas.on("mouse:move", (opt) => {
+      const sp = canvas.getScenePoint(opt.e);
+      session.lastCursor = { x: sp.x, y: sp.y };
+      drawBrushCursor(session, session.lastCursor);
+      const active = session.activeStroke;
+      if (!active) return;
+      const pt = canvasPointToImagePoint(sp, session.matrix, session.origWidth, session.origHeight);
+      if (!pt) return;
+      const prev = active.points[active.points.length - 1];
+      active.points.push(pt);
+      const ctx = session.maskCanvas.getContext("2d");
+      if (ctx) {
+        drawStrokeOnMask(ctx, { mode: active.mode, size: active.size, points: [prev, pt] }, session.maskScale);
+      }
+      refreshPreview();
+    });
+
+    const offUp = canvas.on("mouse:up", finishStroke);
+    const offOut = canvas.on("mouse:out", () => {
+      session.lastCursor = null;
+      drawBrushCursor(session, null);
+    });
+    window.addEventListener("pointerup", finishStroke);
+
+    session.detach = () => {
+      offDown();
+      offMove();
+      offUp();
+      offOut();
+      window.removeEventListener("pointerup", finishStroke);
+    };
+
+    pixelateSessionRef.current = session;
+    canvas.selection = false;
+    canvas.defaultCursor = "none";
+    canvas.hoverCursor = "none";
+    for (const { obj } of prevObjectFlags) obj.set({ selectable: false, evented: false });
+    canvas.discardActiveObject();
+    image.set({ cropX: 0, cropY: 0 });
+    image.setElement(previewCanvas, { width: origWidth, height: origHeight });
+    image.set({ dirty: true });
+    canvas.requestRenderAll();
+
+    setPixelateMode("pixelate");
+    setPixelateStrokeCount(0);
+    setPixelateHasChanges(false);
+    setPixelateBrushActive(true);
+  }, [getActiveCanvas, selectedObject, drawBrushCursor]);
+
+  const undoPixelateStroke = useCallback(() => {
+    const session = pixelateSessionRef.current;
+    if (!session || session.strokes.length === 0) return;
+    session.strokes.pop();
+    replayStrokesOnMask(session.maskCanvas, session.strokes, session.maskScale);
+    compositePixelatedPreview(
+      session.previewCanvas,
+      session.origElement,
+      session.origCropX,
+      session.origCropY,
+      session.origWidth,
+      session.origHeight,
+      session.mosaicBuffer,
+      session.maskCanvas,
+    );
+    session.image.set({ dirty: true });
+    session.canvas.requestRenderAll();
+    setPixelateStrokeCount(session.strokes.length);
+    setPixelateHasChanges(hasPixelateStrokes(session.strokes));
+  }, []);
+
+  const clearPixelateStrokes = useCallback(() => {
+    const session = pixelateSessionRef.current;
+    if (!session || session.strokes.length === 0) return;
+    session.strokes = [];
+    session.activeStroke = null;
+    replayStrokesOnMask(session.maskCanvas, session.strokes, session.maskScale);
+    compositePixelatedPreview(
+      session.previewCanvas,
+      session.origElement,
+      session.origCropX,
+      session.origCropY,
+      session.origWidth,
+      session.origHeight,
+      session.mosaicBuffer,
+      session.maskCanvas,
+    );
+    session.image.set({ dirty: true });
+    session.canvas.requestRenderAll();
+    setPixelateStrokeCount(0);
+    setPixelateHasChanges(false);
+  }, []);
+
+  const cancelPixelateBrush = useCallback(() => {
+    setPixelateError(null);
+    teardownPixelateSession(true, true);
+  }, [teardownPixelateSession]);
+
+  const applyPixelateBrush = useCallback(async () => {
+    const session = pixelateSessionRef.current;
+    if (!session || pixelateApplying) return;
+    if (!hasPixelateStrokes(session.strokes)) {
+      cancelPixelateBrush();
+      return;
+    }
+    setPixelateApplying(true);
+    setPixelateError(null);
+    try {
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        session.previewCanvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error("Could not encode pixelated image."))),
+          "image/png",
+        );
+      });
+      const form = new FormData();
+      form.append("file", blob, "pixelated-image.png");
+      const res = await fetch("/api/uploads", { method: "POST", body: form });
+      const data = await res.json().catch(() => ({})) as { url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        throw new Error(data.error || "Could not save pixelated image.");
+      }
+      // Guard against the session being cancelled while the upload was in flight.
+      if (pixelateSessionRef.current !== session) return;
+
+      await session.image.setSrc(data.url, { crossOrigin: "anonymous" });
+      session.image.set({
+        cropX: 0,
+        cropY: 0,
+        width: session.origWidth,
+        height: session.origHeight,
+        dirty: true,
+      });
+      const { pageId } = session;
+      teardownPixelateSession(false, true);
+      saveHistory(pageId);
+    } catch (error) {
+      setPixelateError(error instanceof Error ? error.message : "Could not save pixelated image.");
+      setPixelateApplying(false);
+    }
+  }, [pixelateApplying, cancelPixelateBrush, teardownPixelateSession, saveHistory]);
+
   // ── Background ──────────────────────────────────────────────────────
 
   const setBackground = useCallback(
@@ -471,6 +944,33 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       const next = typeof props.fontSize === "number" && fitted ? { ...props, fitFontSize: props.fontSize } : props;
       selectedObject.set(next as Partial<fabric.FabricObject>);
       fitText(selectedObject);
+      canvas.requestRenderAll();
+      saveHistory(pageId);
+      bumpSelection();
+    },
+    [getActiveCanvas, selectedObject, saveHistory]
+  );
+
+  const replaceSelectedVectorColor = useCallback(
+    (fromHex: string, toHex: string) => {
+      const canvas = getActiveCanvas();
+      const pageId = activeCanvasIdRef.current;
+      if (!canvas || !pageId || !(selectedObject instanceof fabric.Group)) return;
+      if (replaceVectorColor(selectedObject, fromHex, toHex) === 0) return;
+      canvas.requestRenderAll();
+      saveHistory(pageId);
+      bumpSelection();
+    },
+    [getActiveCanvas, selectedObject, saveHistory]
+  );
+
+  const setSelectedImageColors = useCallback(
+    (state: ImageColorState) => {
+      const canvas = getActiveCanvas();
+      const pageId = activeCanvasIdRef.current;
+      if (!canvas || !pageId || !(selectedObject instanceof fabric.FabricImage)) return;
+      selectedObject.filters = buildImageFilters(state);
+      selectedObject.applyFilters();
       canvas.requestRenderAll();
       saveHistory(pageId);
       bumpSelection();
@@ -816,12 +1316,44 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey;
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+      if (pixelateSessionRef.current) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          cancelPixelateBrush();
+        } else if (e.key === "Enter" && !inField) {
+          e.preventDefault();
+          void applyPixelateBrush();
+        } else if (meta && e.key.toLowerCase() === "z" && !e.shiftKey) {
+          e.preventDefault();
+          undoPixelateStroke();
+        } else if (!inField && e.key === "[") {
+          e.preventDefault();
+          setPixelateBrushSize((s) => Math.max(MIN_BRUSH_SIZE, s - 8));
+        } else if (!inField && e.key === "]") {
+          e.preventDefault();
+          setPixelateBrushSize((s) => Math.min(MAX_BRUSH_SIZE, s + 8));
+        }
+        return;
+      }
+      if (inField) return;
       if (meta && e.key === "z" && !e.shiftKey) {
         e.preventDefault();
         undo();
       } else if (meta && e.key === "z" && e.shiftKey) {
         e.preventDefault();
         redo();
+      } else if (meta && (e.code === "BracketRight" || e.key === "]")) {
+        e.preventDefault();
+        changeLayer(e.altKey ? "front" : "forward");
+      } else if (meta && (e.code === "BracketLeft" || e.key === "[")) {
+        e.preventDefault();
+        changeLayer(e.altKey ? "back" : "backward");
       } else if ((e.key === "Delete" || e.key === "Backspace") && !isTextEditing()) {
         e.preventDefault();
         deleteSelected();
@@ -829,7 +1361,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [undo, redo, deleteSelected]);
+  }, [undo, redo, changeLayer, deleteSelected, cancelPixelateBrush, applyPixelateBrush, undoPixelateStroke]);
 
   function isTextEditing(): boolean {
     const canvas = getActiveCanvas();
@@ -859,11 +1391,31 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     addText,
     addShape,
     addImage,
+    addSvg,
+    addTrimmedImage,
     splitSelectedImage,
     splitting,
     splitError,
+    pixelateBrushActive,
+    pixelateMode,
+    setPixelateMode,
+    pixelateBrushSize,
+    setPixelateBrushSize,
+    pixelatePixelSize,
+    setPixelatePixelSize,
+    pixelateStrokeCount,
+    pixelateHasChanges,
+    pixelateApplying,
+    pixelateError,
+    startPixelateBrush,
+    undoPixelateStroke,
+    clearPixelateStrokes,
+    applyPixelateBrush,
+    cancelPixelateBrush,
     setBackground,
     updateSelectedObject,
+    replaceSelectedVectorColor,
+    setSelectedImageColors,
     changeLayer,
     deleteSelected,
     undo,

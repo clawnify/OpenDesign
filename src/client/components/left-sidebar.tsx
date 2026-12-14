@@ -13,7 +13,9 @@ import {
   SwatchBook,
 } from "lucide-preact";
 import { useEditor } from "../context";
+import { api } from "../api";
 import { UploadGallery } from "./upload-gallery";
+import { ElementGallery } from "./element-gallery";
 import { TemplateCard } from "./template-card";
 import { DesignList } from "./design-list";
 import { BrandKitPanel } from "./brand-kit-panel";
@@ -57,13 +59,44 @@ const BG_COLORS = [
 ];
 
 export function LeftSidebar() {
-  const { addText, addShape, addImage, setBackground, templates, loadTemplate } = useEditor();
+  const { addText, addShape, addImage, addSvg, addTrimmedImage, setBackground, templates, loadTemplate } = useEditor();
   const [activeSection, setActiveSection] = useState<Section | null>("templates");
   const [uploading, setUploading] = useState(false);
   const [galleryRevision, setGalleryRevision] = useState(0);
+  const [elementsRevision, setElementsRevision] = useState(0);
   const [uploadError, setUploadError] = useState("");
+  const [aiKind, setAiKind] = useState<"svg" | "illustration">("svg");
+  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bgFileRef = useRef<HTMLInputElement>(null);
+
+  const handleAiGenerate = useCallback(async () => {
+    const prompt = aiPrompt.trim();
+    if (!prompt || aiGenerating) return;
+    setAiGenerating(true);
+    setAiError(null);
+    try {
+      if (aiKind === "svg") {
+        const { svg } = await api<{ svg: string }>("POST", "/api/elements/svg", { prompt });
+        await addSvg(svg);
+        setElementsRevision((revision) => revision + 1);
+      } else {
+        const { url } = await api<{ url: string }>("POST", "/api/elements/illustration", { prompt });
+        await addTrimmedImage(url);
+        setElementsRevision((revision) => revision + 1);
+      }
+    } catch (error) {
+      setAiError(
+        error instanceof Error && !(error instanceof SyntaxError)
+          ? error.message
+          : "Generation didn't finish. Try again."
+      );
+    } finally {
+      setAiGenerating(false);
+    }
+  }, [aiKind, aiPrompt, aiGenerating, addSvg, addTrimmedImage]);
 
   const handleSectionClick = (key: Section) => {
     setActiveSection((prev) => (prev === key ? null : key));
@@ -216,25 +249,96 @@ export function LeftSidebar() {
                 )}
 
                 {activeSection === "shapes" && (
-                  <div>
-                    <p class="text-body-sm text-muted mb-2">Click to add a shape</p>
-                    <div class="grid grid-cols-2 gap-2">
-                      {[
-                        { type: "rect" as const, icon: Square, label: "Rectangle" },
-                        { type: "circle" as const, icon: Circle, label: "Circle" },
-                        { type: "triangle" as const, icon: Triangle, label: "Triangle" },
-                        { type: "line" as const, icon: Minus, label: "Line" },
-                      ].map((s) => (
+                  <div class="flex flex-col gap-5">
+                    <div class="flex flex-col gap-2.5">
+                      <label class="field-label mb-0">Generate with AI</label>
+                      <div class="segmented w-full">
                         <button
-                          key={s.type}
-                          class="card is-interactive flex flex-col items-center gap-1.5 p-3 border-none cursor-pointer"
-                          onClick={() => addShape(s.type)}
+                          type="button"
+                          class="segmented-item flex-1 w-auto px-2 gap-1.5 text-label"
+                          aria-pressed={aiKind === "svg"}
+                          disabled={aiGenerating}
+                          onClick={() => { setAiKind("svg"); setAiError(null); }}
                         >
-                          <s.icon size={24} class="text-muted" />
-                          <span class="text-label text-foreground">{s.label}</span>
+                          <Sparkles size={14} />
+                          SVG
                         </button>
-                      ))}
+                        <button
+                          type="button"
+                          class="segmented-item flex-1 w-auto px-2 gap-1.5 text-label"
+                          aria-pressed={aiKind === "illustration"}
+                          disabled={aiGenerating}
+                          onClick={() => { setAiKind("illustration"); setAiError(null); }}
+                        >
+                          <Image size={14} />
+                          Illustration
+                        </button>
+                      </div>
+                      <textarea
+                        rows={3}
+                        class="field w-full h-auto py-2 resize-none"
+                        aria-label={aiKind === "svg" ? "Describe an SVG element" : "Describe a transparent illustration"}
+                        placeholder={
+                          aiKind === "svg"
+                            ? "e.g. minimalist rocket badge in coral and ink"
+                            : "e.g. isometric coffee cup, flat editorial illustration"
+                        }
+                        value={aiPrompt}
+                        disabled={aiGenerating}
+                        onInput={(e) => setAiPrompt((e.target as HTMLTextAreaElement).value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                            e.preventDefault();
+                            void handleAiGenerate();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        class="btn btn-primary w-full"
+                        disabled={!aiPrompt.trim() || aiGenerating}
+                        onClick={() => void handleAiGenerate()}
+                      >
+                        <Sparkles size={14} />
+                        {aiGenerating
+                          ? aiKind === "svg" ? "Generating SVG…" : "Generating illustration…"
+                          : aiKind === "svg" ? "Generate SVG" : "Generate illustration"}
+                      </button>
+                      <p class="text-fine m-0" role="status" aria-live="polite">
+                        {aiError
+                          ? <span class="text-danger">{aiError}</span>
+                          : aiKind === "svg"
+                            ? <span class="text-muted">Creates an editable vector element and saves it below.</span>
+                            : <span class="text-muted">Creates a transparent PNG illustration and saves it below.</span>}
+                      </p>
                     </div>
+
+                    <div class="pt-4 border-t border-border">
+                      <p class="field-label mb-2">Shapes</p>
+                      <div class="grid grid-cols-2 gap-2">
+                        {[
+                          { type: "rect" as const, icon: Square, label: "Rectangle" },
+                          { type: "circle" as const, icon: Circle, label: "Circle" },
+                          { type: "triangle" as const, icon: Triangle, label: "Triangle" },
+                          { type: "line" as const, icon: Minus, label: "Line" },
+                        ].map((s) => (
+                          <button
+                            key={s.type}
+                            class="card is-interactive flex flex-col items-center gap-1.5 p-3 border-none cursor-pointer"
+                            onClick={() => addShape(s.type)}
+                          >
+                            <s.icon size={24} class="text-muted" />
+                            <span class="text-label text-foreground">{s.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <ElementGallery
+                      key={elementsRevision}
+                      onAddSvg={addSvg}
+                      onAddIllustration={addTrimmedImage}
+                    />
                   </div>
                 )}
 
