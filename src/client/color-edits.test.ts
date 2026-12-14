@@ -9,6 +9,7 @@ import {
   parseDuotoneMatrix,
   readImageColorState,
   replaceVectorColor,
+  sampleDuotoneFromPixels,
   type VectorNodeLike,
 } from "./lib/color-edits";
 
@@ -68,4 +69,16 @@ test("readImageColorState extracts invert, duotone, and adjustments from seriali
     saturation: 0.4,
   });
   assert.equal(isDefaultImageColorState(state), false);
+});
+
+test("sampleDuotoneFromPixels extracts dark and light opaque tones while skipping transparency", () => {
+  // 8 transparent pixels + 10 dark navy (#102040) + 10 warm coral (#f06050)
+  const pixels: number[] = [];
+  for (let i = 0; i < 8; i++) pixels.push(0, 0, 0, 0);
+  for (let i = 0; i < 10; i++) pixels.push(0x10, 0x20, 0x40, 255);
+  for (let i = 0; i < 10; i++) pixels.push(0xf0, 0x60, 0x50, 255);
+  assert.deepEqual(sampleDuotoneFromPixels(new Uint8ClampedArray(pixels)), {
+    dark: "#102040",
+    light: "#f06050",
+  });
 });

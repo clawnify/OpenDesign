@@ -27,11 +27,11 @@ import * as fabric from "fabric";
 import { useEditor } from "../context";
 import { FontPicker } from "./font-picker";
 import {
-  DEFAULT_DUOTONE,
   DEFAULT_IMAGE_COLOR_STATE,
   extractVectorColors,
   isDefaultImageColorState,
   readImageColorState,
+  sampleImageDuotoneColors,
   type ImageColorState,
 } from "../lib/color-edits";
 import {
@@ -260,7 +260,7 @@ function ImageColorSection({
           type="button"
           class="btn btn-secondary w-full"
           aria-pressed={Boolean(state.duotone)}
-          onClick={() => patch({ duotone: state.duotone ? null : { ...DEFAULT_DUOTONE } })}
+          onClick={() => patch({ duotone: state.duotone ? null : sampleImageDuotoneColors(image) })}
         >
           Duotone
         </button>

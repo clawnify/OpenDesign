@@ -185,6 +185,67 @@ export const DEFAULT_DUOTONE: DuotoneColors = {
 };
 
 /**
+ * Sample representative shadow (`dark`) and highlight (`light`) colors from
+ * RGBA pixel data, ignoring transparent pixels and averaging the 10–25%
+ * darkest and 75–90% brightest opaque pixels so single black/white specks
+ * don't skew the result.
+ */
+export function sampleDuotoneFromPixels(data: Uint8ClampedArray): DuotoneColors {
+  const opaque: { luma: number; r: number; g: number; b: number }[] = [];
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 64) continue;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    opaque.push({ luma: r * LUMA_R + g * LUMA_G + b * LUMA_B, r, g, b });
+  }
+  if (opaque.length < 4) return { ...DEFAULT_DUOTONE };
+  opaque.sort((a, b) => a.luma - b.luma);
+
+  const avgSlice = (startRatio: number, endRatio: number): string => {
+    const start = Math.floor(opaque.length * startRatio);
+    const end = Math.max(start + 1, Math.floor(opaque.length * endRatio));
+    let r = 0, g = 0, b = 0;
+    for (let i = start; i < end; i++) {
+      r += opaque[i].r;
+      g += opaque[i].g;
+      b += opaque[i].b;
+    }
+    const n = end - start;
+    return rgbToHex(r / n, g / n, b / n);
+  };
+
+  return {
+    dark: avgSlice(0.1, 0.25),
+    light: avgSlice(0.75, 0.9),
+  };
+}
+
+/**
+ * Sample an image's own dark/light tones from its original (unfiltered) element
+ * to seed Duotone. Falls back to `DEFAULT_DUOTONE` for cross-origin images.
+ */
+export function sampleImageDuotoneColors(image: fabric.FabricImage): DuotoneColors {
+  try {
+    const el = ((image as unknown as { _originalElement?: CanvasImageSource })._originalElement
+      ?? image.getElement()) as HTMLImageElement;
+    const w = image.width || el.naturalWidth || 0;
+    const h = image.height || el.naturalHeight || 0;
+    if (!w || !h) return { ...DEFAULT_DUOTONE };
+    const size = 64;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return { ...DEFAULT_DUOTONE };
+    ctx.drawImage(el, image.cropX || 0, image.cropY || 0, w, h, 0, 0, size, size);
+    return sampleDuotoneFromPixels(ctx.getImageData(0, 0, size, size).data);
+  } catch {
+    return { ...DEFAULT_DUOTONE };
+  }
+}
+
+/**
  * Build a Fabric v6 5x4 ColorMatrix mapping pixel luminance to [darkHex..lightHex]
  * while leaving alpha untouched.
  */
