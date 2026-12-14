@@ -15,10 +15,22 @@ import {
   ArrowUpToLine,
   ArrowDownToLine,
   Layers,
+  Grid2x2,
+  Eraser,
+  Undo2,
+  RotateCcw,
+  Check,
+  X,
 } from "lucide-preact";
 import * as fabric from "fabric";
 import { useEditor } from "../context";
 import { FontPicker } from "./font-picker";
+import {
+  MIN_BRUSH_SIZE,
+  MAX_BRUSH_SIZE,
+  MIN_PIXEL_SIZE,
+  MAX_PIXEL_SIZE,
+} from "../lib/pixelate-brush";
 
 /**
  * The active kit's colours, offered wherever a colour is chosen. This is what
@@ -142,6 +154,12 @@ export function RightSidebar() {
   const {
     selectedObject, updateSelectedObject, changeLayer, deleteSelected, canvas, setBackground, canvasWidth, canvasHeight,
     splitSelectedImage, splitting, splitError,
+    pixelateBrushActive, pixelateMode, setPixelateMode,
+    pixelateBrushSize, setPixelateBrushSize,
+    pixelatePixelSize, setPixelatePixelSize,
+    pixelateStrokeCount, pixelateHasChanges, pixelateApplying, pixelateError,
+    startPixelateBrush, undoPixelateStroke, clearPixelateStrokes,
+    applyPixelateBrush, cancelPixelateBrush,
   } = useEditor();
 
   const isText = selectedObject instanceof fabric.Textbox || selectedObject instanceof fabric.IText;
@@ -154,6 +172,138 @@ export function RightSidebar() {
     typeof canvas?.backgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(canvas.backgroundColor)
       ? canvas.backgroundColor.toLowerCase()
       : "#ffffff";
+
+  if (pixelateBrushActive) {
+    return (
+      <aside class="w-[17.5rem] bg-surface border-l border-border flex flex-col shrink-0 overflow-y-auto">
+        <div class="h-12 px-4 flex items-center justify-between shrink-0">
+          <h2 class="text-heading-3 text-foreground m-0">Pixelate brush</h2>
+          <button
+            type="button"
+            class="btn btn-ghost btn-icon"
+            aria-label="Cancel pixelate brush"
+            title="Cancel (Esc)"
+            disabled={pixelateApplying}
+            onClick={cancelPixelateBrush}
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        <div class="px-4 pb-4 flex flex-col gap-4">
+          <p class="text-fine text-muted m-0">
+            Paint directly on the image to pixelate areas. Use Restore to un-pixelate.
+          </p>
+
+          <div>
+            <label class="field-label">Tool</label>
+            <div class="segmented w-full">
+              <button
+                type="button"
+                class="segmented-item flex-1 w-auto px-2 gap-1.5 text-label"
+                aria-pressed={pixelateMode === "pixelate"}
+                onClick={() => setPixelateMode("pixelate")}
+              >
+                <Grid2x2 size={14} />
+                Pixelate
+              </button>
+              <button
+                type="button"
+                class="segmented-item flex-1 w-auto px-2 gap-1.5 text-label"
+                aria-pressed={pixelateMode === "restore"}
+                onClick={() => setPixelateMode("restore")}
+              >
+                <Eraser size={14} />
+                Restore
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label class="field-label flex justify-between">
+              Brush size
+              <span class="font-normal text-muted tabular-nums">{pixelateBrushSize}px</span>
+            </label>
+            <input
+              type="range"
+              min={MIN_BRUSH_SIZE}
+              max={MAX_BRUSH_SIZE}
+              step={2}
+              class="w-full"
+              aria-label="Brush size"
+              value={pixelateBrushSize}
+              onInput={(e) => setPixelateBrushSize(parseInt((e.target as HTMLInputElement).value, 10))}
+            />
+            <p class="text-fine text-muted mt-1 mb-0">Press [ or ] to resize.</p>
+          </div>
+
+          <div>
+            <label class="field-label flex justify-between">
+              Pixel size
+              <span class="font-normal text-muted tabular-nums">{pixelatePixelSize}px</span>
+            </label>
+            <input
+              type="range"
+              min={MIN_PIXEL_SIZE}
+              max={MAX_PIXEL_SIZE}
+              step={2}
+              class="w-full"
+              aria-label="Pixel size"
+              value={pixelatePixelSize}
+              onInput={(e) => setPixelatePixelSize(parseInt((e.target as HTMLInputElement).value, 10))}
+            />
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              class="btn btn-secondary w-full"
+              disabled={pixelateStrokeCount === 0 || pixelateApplying}
+              onClick={undoPixelateStroke}
+            >
+              <Undo2 size={14} />
+              Undo
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary w-full"
+              disabled={pixelateStrokeCount === 0 || pixelateApplying}
+              onClick={clearPixelateStrokes}
+            >
+              <RotateCcw size={14} />
+              Clear
+            </button>
+          </div>
+
+          {pixelateError && (
+            <p class="text-fine text-danger m-0" role="alert">
+              {pixelateError}
+            </p>
+          )}
+
+          <div class="flex flex-col gap-1.5 pt-2 border-t border-border">
+            <button
+              type="button"
+              class="btn btn-primary w-full"
+              disabled={!pixelateHasChanges || pixelateApplying}
+              onClick={() => void applyPixelateBrush()}
+            >
+              <Check size={14} />
+              {pixelateApplying ? "Applying…" : "Apply"}
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary w-full"
+              disabled={pixelateApplying}
+              onClick={cancelPixelateBrush}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </aside>
+    );
+  }
 
   if (!selectedObject) {
     return (
@@ -531,6 +681,23 @@ export function RightSidebar() {
               </div>
             </div>
             {/* Only for one image: with several selected, the panel shows the first of them. */}
+            {canvas?.getActiveObjects().length === 1 && <div>
+              <label class="field-label">Effects</label>
+              <button
+                type="button"
+                class="btn btn-secondary w-full"
+                onClick={startPixelateBrush}
+                disabled={splitting}
+              >
+                <Grid2x2 size={14} />
+                Pixelate brush
+              </button>
+              <p class="text-fine mt-1.5 mb-0" role="status" aria-live="polite">
+                {pixelateError
+                  ? <span class="text-danger">{pixelateError}</span>
+                  : <span class="text-muted">Paint over parts of the image to pixelate them.</span>}
+              </p>
+            </div>}
             {canvas?.getActiveObjects().length === 1 && <div>
               <label class="field-label">Layers</label>
               <button

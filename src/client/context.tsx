@@ -4,6 +4,7 @@ import { useContext } from "preact/hooks";
 import type { Design, Template, Page, BrandKit, CustomFont } from "./types";
 import type * as fabric from "fabric";
 import type { DesignCanvas } from "./lib/design-canvas";
+import type { BrushMode } from "./lib/pixelate-brush";
 import type { Dimensions } from "./resize";
 
 export interface CanvasSize {
@@ -57,6 +58,22 @@ export interface EditorContextValue {
   splitSelectedImage: () => Promise<void>;
   splitting: boolean;
   splitError: string | null;
+  pixelateBrushActive: boolean;
+  pixelateMode: BrushMode;
+  setPixelateMode: (mode: BrushMode) => void;
+  pixelateBrushSize: number;
+  setPixelateBrushSize: (size: number) => void;
+  pixelatePixelSize: number;
+  setPixelatePixelSize: (size: number) => void;
+  pixelateStrokeCount: number;
+  pixelateHasChanges: boolean;
+  pixelateApplying: boolean;
+  pixelateError: string | null;
+  startPixelateBrush: () => void;
+  undoPixelateStroke: () => void;
+  clearPixelateStrokes: () => void;
+  applyPixelateBrush: () => Promise<void>;
+  cancelPixelateBrush: () => void;
   setBackground: (type: "color" | "gradient" | "image", value: string) => void;
   updateSelectedObject: (props: Record<string, unknown>) => void;
   changeLayer: (action: "front" | "forward" | "backward" | "back") => void;
