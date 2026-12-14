@@ -1316,7 +1316,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const meta = e.metaKey || e.ctrlKey;
-      const inField = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
       if (pixelateSessionRef.current) {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -1336,6 +1341,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         }
         return;
       }
+      if (inField) return;
       if (meta && e.key === "z" && !e.shiftKey) {
         e.preventDefault();
         undo();
