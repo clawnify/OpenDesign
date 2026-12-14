@@ -55,6 +55,8 @@ export interface EditorContextValue {
   addText: (preset: "heading" | "subheading" | "body") => void;
   addShape: (type: "rect" | "circle" | "line" | "triangle") => void;
   addImage: (url: string) => void;
+  addSvg: (svg: string) => Promise<void>;
+  addTrimmedImage: (url: string) => Promise<void>;
   splitSelectedImage: () => Promise<void>;
   splitting: boolean;
   splitError: string | null;

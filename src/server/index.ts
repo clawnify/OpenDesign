@@ -6,6 +6,7 @@ import { collectFields, fillPages } from "./fields.js";
 import { bodyLimit } from "hono/body-limit";
 import { renderDesignRoute, renderSavedDesign, type RenderEnv } from "./render-design.js";
 import { parseDataUrl, splitImage, SplitError, SPLIT_TYPES, type LayerImage } from "./layers.js";
+import { ElementError, generateSvgElement, generateTransparentIllustration } from "./elements.js";
 
 type Env = RenderEnv & { Bindings: RenderEnv["Bindings"] & {
   /** Resolved by the Clawnify platform from the org's own key or its plan credits. */
@@ -845,6 +846,85 @@ app.openapi(splitLayers, async (c) => {
     return c.json({ layers: stored }, 200);
   } catch (error) {
     if (error instanceof SplitError) return c.json({ error: error.message }, error.status);
+    throw error;
+  }
+});
+
+// ── AI-generated elements (SVG & transparent illustration) ──────────
+
+const generateSvgRoute = createRoute({
+  method: "post",
+  path: "/api/elements/svg",
+  request: {
+    body: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            prompt: z.string().trim().min(1, "Describe the SVG element to generate.").max(1000),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Sanitized SVG markup ready to load onto the canvas.",
+      content: { "application/json": { schema: z.object({ svg: z.string() }) } },
+    },
+    400: { description: "Invalid prompt", content: { "application/json": { schema: ErrorSchema } } },
+    502: { description: "The AI model failed", content: { "application/json": { schema: ErrorSchema } } },
+    503: { description: "No OpenRouter key or credits", content: { "application/json": { schema: ErrorSchema } } },
+  },
+});
+
+app.openapi(generateSvgRoute, async (c) => {
+  const { prompt } = c.req.valid("json");
+  try {
+    const svg = await generateSvgElement(c.env.OPENROUTER_API_KEY, prompt);
+    return c.json({ svg }, 200);
+  } catch (error) {
+    if (error instanceof ElementError) return c.json({ error: error.message }, error.status);
+    throw error;
+  }
+});
+
+const generateIllustrationRoute = createRoute({
+  method: "post",
+  path: "/api/elements/illustration",
+  request: {
+    body: {
+      content: {
+        "application/json": {
+          schema: z.object({
+            prompt: z.string().trim().min(1, "Describe the illustration to generate.").max(1000),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: {
+      description: "Transparent-background illustration stored as an upload.",
+      content: { "application/json": { schema: z.object({ url: z.string() }) } },
+    },
+    400: { description: "Invalid prompt", content: { "application/json": { schema: ErrorSchema } } },
+    502: { description: "The image model failed", content: { "application/json": { schema: ErrorSchema } } },
+    503: { description: "No OpenRouter key or credits", content: { "application/json": { schema: ErrorSchema } } },
+  },
+});
+
+app.openapi(generateIllustrationRoute, async (c) => {
+  const { prompt } = c.req.valid("json");
+  try {
+    const image = await generateTransparentIllustration(c.env.OPENROUTER_API_KEY, prompt);
+    const ext = image.mime === "image/jpeg" ? "jpg" : image.mime.split("/")[1] || "png";
+    const reverseTime = String(Number.MAX_SAFE_INTEGER - Date.now()).padStart(16, "0");
+    const filename = `0-${reverseTime}-${crypto.randomUUID()}.${ext}`;
+    const label = prompt.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 80) || "Illustration";
+    const url = await putUpload(filename, image.bytes, image.mime, `${label}.${ext}`);
+    return c.json({ url }, 200);
+  } catch (error) {
+    if (error instanceof ElementError) return c.json({ error: error.message }, error.status);
     throw error;
   }
 });

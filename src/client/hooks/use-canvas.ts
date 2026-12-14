@@ -430,6 +430,70 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     [getActiveCanvas, canvasWidth, canvasHeight]
   );
 
+  const addSvg = useCallback(
+    async (svg: string) => {
+      const canvas = getActiveCanvas();
+      if (!canvas) return;
+      const { objects, options } = await fabric.loadSVGFromString(svg);
+      const valid = objects.filter((o): o is fabric.FabricObject => o !== null);
+      if (valid.length === 0) {
+        throw new Error("The generated SVG had no drawable elements.");
+      }
+      const element = fabric.util.groupSVGElements(valid, options);
+      const targetMax = Math.min(canvasWidth, canvasHeight) * 0.35;
+      const w = Math.max(1, element.width || 1);
+      const h = Math.max(1, element.height || 1);
+      const scale = targetMax / Math.max(w, h);
+      element.set({ scaleX: scale, scaleY: scale });
+      element.setPositionByOrigin(new fabric.Point(canvasWidth / 2, canvasHeight / 2), "center", "center");
+      element.setCoords();
+      canvas.add(element);
+      canvas.setActiveObject(element);
+      canvas.requestRenderAll();
+    },
+    [getActiveCanvas, canvasWidth, canvasHeight]
+  );
+
+  /** Add a transparent-background illustration, trimming empty alpha padding
+   *  with Fabric crop so the selection handles hug the artwork tightly. */
+  const addTrimmedImage = useCallback(
+    async (url: string) => {
+      const canvas = getActiveCanvas();
+      if (!canvas) return;
+      const img = await fabric.FabricImage.fromURL(url, { crossOrigin: "anonymous" });
+      const el = img.getElement() as HTMLImageElement;
+      const w = el.naturalWidth || img.width || 1;
+      const h = el.naturalHeight || img.height || 1;
+      try {
+        const probe = document.createElement("canvas");
+        probe.width = w;
+        probe.height = h;
+        const ctx = probe.getContext("2d", { willReadFrequently: true });
+        if (ctx) {
+          ctx.drawImage(el, 0, 0);
+          const box = alphaBounds(ctx.getImageData(0, 0, w, h).data, w, h);
+          if (box) {
+            img.set({ cropX: box.x, cropY: box.y, width: box.width, height: box.height });
+          }
+        }
+      } catch {
+        // Keep full bounds if pixel read fails
+      }
+      const scale = Math.min(
+        (canvasWidth * 0.45) / (img.width || 1),
+        (canvasHeight * 0.45) / (img.height || 1),
+        1
+      );
+      img.set({ scaleX: scale, scaleY: scale });
+      img.setPositionByOrigin(new fabric.Point(canvasWidth / 2, canvasHeight / 2), "center", "center");
+      img.setCoords();
+      canvas.add(img);
+      canvas.setActiveObject(img);
+      canvas.requestRenderAll();
+    },
+    [getActiveCanvas, canvasWidth, canvasHeight]
+  );
+
   // ── Split into layers ───────────────────────────────────────────────
 
   const [splitting, setSplitting] = useState(false);
@@ -1287,6 +1351,8 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     addText,
     addShape,
     addImage,
+    addSvg,
+    addTrimmedImage,
     splitSelectedImage,
     splitting,
     splitError,
