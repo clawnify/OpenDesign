@@ -164,7 +164,8 @@ export function RightSidebar() {
 
   const isText = selectedObject instanceof fabric.Textbox || selectedObject instanceof fabric.IText;
   const isImage = selectedObject instanceof fabric.FabricImage;
-  const isShape = selectedObject && !isText && !isImage;
+  const isGroup = selectedObject instanceof fabric.Group;
+  const isShape = selectedObject && !isText && !isImage && !isGroup;
   const objects = canvas?.getObjects() ?? [];
   const layerIndex = selectedObject ? objects.indexOf(selectedObject) : -1;
   const layerCount = objects.length;
@@ -347,7 +348,7 @@ export function RightSidebar() {
       {/* Header */}
       <div class="h-12 px-4 flex items-center justify-between shrink-0">
         <h2 class="text-heading-3 text-foreground m-0">
-          {isText ? "Text" : isImage ? "Image" : "Shape"}
+          {isText ? "Text" : isImage ? "Image" : isGroup ? "Vector" : "Shape"}
         </h2>
         <div class="flex gap-1">
           <button
