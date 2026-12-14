@@ -250,28 +250,7 @@ export function LeftSidebar() {
 
                 {activeSection === "shapes" && (
                   <div class="flex flex-col gap-5">
-                    <div>
-                      <p class="text-body-sm text-muted mb-2">Click to add a shape</p>
-                      <div class="grid grid-cols-2 gap-2">
-                        {[
-                          { type: "rect" as const, icon: Square, label: "Rectangle" },
-                          { type: "circle" as const, icon: Circle, label: "Circle" },
-                          { type: "triangle" as const, icon: Triangle, label: "Triangle" },
-                          { type: "line" as const, icon: Minus, label: "Line" },
-                        ].map((s) => (
-                          <button
-                            key={s.type}
-                            class="card is-interactive flex flex-col items-center gap-1.5 p-3 border-none cursor-pointer"
-                            onClick={() => addShape(s.type)}
-                          >
-                            <s.icon size={24} class="text-muted" />
-                            <span class="text-label text-foreground">{s.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div class="pt-4 border-t border-border flex flex-col gap-2.5">
+                    <div class="flex flex-col gap-2.5">
                       <label class="field-label mb-0">Generate with AI</label>
                       <div class="segmented w-full">
                         <button
@@ -332,6 +311,27 @@ export function LeftSidebar() {
                             ? <span class="text-muted">Creates an editable vector element and saves it below.</span>
                             : <span class="text-muted">Creates a transparent PNG illustration and saves it below.</span>}
                       </p>
+                    </div>
+
+                    <div class="pt-4 border-t border-border">
+                      <p class="field-label mb-2">Shapes</p>
+                      <div class="grid grid-cols-2 gap-2">
+                        {[
+                          { type: "rect" as const, icon: Square, label: "Rectangle" },
+                          { type: "circle" as const, icon: Circle, label: "Circle" },
+                          { type: "triangle" as const, icon: Triangle, label: "Triangle" },
+                          { type: "line" as const, icon: Minus, label: "Line" },
+                        ].map((s) => (
+                          <button
+                            key={s.type}
+                            class="card is-interactive flex flex-col items-center gap-1.5 p-3 border-none cursor-pointer"
+                            onClick={() => addShape(s.type)}
+                          >
+                            <s.icon size={24} class="text-muted" />
+                            <span class="text-label text-foreground">{s.label}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     <ElementGallery
