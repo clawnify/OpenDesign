@@ -1348,6 +1348,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       } else if (meta && e.key === "z" && e.shiftKey) {
         e.preventDefault();
         redo();
+      } else if (meta && (e.code === "BracketRight" || e.key === "]")) {
+        e.preventDefault();
+        changeLayer(e.altKey ? "front" : "forward");
+      } else if (meta && (e.code === "BracketLeft" || e.key === "[")) {
+        e.preventDefault();
+        changeLayer(e.altKey ? "back" : "backward");
       } else if ((e.key === "Delete" || e.key === "Backspace") && !isTextEditing()) {
         e.preventDefault();
         deleteSelected();
@@ -1355,7 +1361,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [undo, redo, deleteSelected, cancelPixelateBrush, applyPixelateBrush, undoPixelateStroke]);
+  }, [undo, redo, changeLayer, deleteSelected, cancelPixelateBrush, applyPixelateBrush, undoPixelateStroke]);
 
   function isTextEditing(): boolean {
     const canvas = getActiveCanvas();
