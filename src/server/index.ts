@@ -1,6 +1,6 @@
 import { createApp, createRoute, z } from "@clawnify/app";
 import { query, get, run } from "./db.js";
-import { initUploads, putUpload, getUpload, listImages, listFonts, storeFont } from "./uploads.js";
+import { initUploads, putUpload, getUpload, listImages, listFonts, storeFont, putElement, listElements } from "./uploads.js";
 import { SEED_TEMPLATES } from "./seed-templates.js";
 import { collectFields, fillPages } from "./fields.js";
 import { bodyLimit } from "hono/body-limit";
@@ -852,6 +852,14 @@ app.openapi(splitLayers, async (c) => {
 
 // ── AI-generated elements (SVG & transparent illustration) ──────────
 
+const StoredElementSchema = z.object({
+  name: z.string(),
+  kind: z.enum(["svg", "illustration"]),
+  url: z.string(),
+});
+
+app.get("/api/elements", async (c) => c.json(await listElements(c.env.UPLOADS, c.req.query("cursor"))));
+
 const generateSvgRoute = createRoute({
   method: "post",
   path: "/api/elements/svg",
@@ -868,8 +876,8 @@ const generateSvgRoute = createRoute({
   },
   responses: {
     200: {
-      description: "Sanitized SVG markup ready to load onto the canvas.",
-      content: { "application/json": { schema: z.object({ svg: z.string() }) } },
+      description: "Sanitized SVG markup saved as a reusable element.",
+      content: { "application/json": { schema: z.object({ svg: z.string(), element: StoredElementSchema }) } },
     },
     400: { description: "Invalid prompt", content: { "application/json": { schema: ErrorSchema } } },
     502: { description: "The AI model failed", content: { "application/json": { schema: ErrorSchema } } },
@@ -881,7 +889,15 @@ app.openapi(generateSvgRoute, async (c) => {
   const { prompt } = c.req.valid("json");
   try {
     const svg = await generateSvgElement(c.env.OPENROUTER_API_KEY, prompt);
-    return c.json({ svg }, 200);
+    const element = await putElement(
+      c.env.UPLOADS,
+      new TextEncoder().encode(svg),
+      "image/svg+xml",
+      "svg",
+      prompt,
+      "svg",
+    );
+    return c.json({ svg, element }, 200);
   } catch (error) {
     if (error instanceof ElementError) return c.json({ error: error.message }, error.status);
     throw error;
@@ -904,8 +920,8 @@ const generateIllustrationRoute = createRoute({
   },
   responses: {
     200: {
-      description: "Transparent-background illustration stored as an upload.",
-      content: { "application/json": { schema: z.object({ url: z.string() }) } },
+      description: "Transparent-background illustration saved as a reusable element.",
+      content: { "application/json": { schema: z.object({ url: z.string(), element: StoredElementSchema }) } },
     },
     400: { description: "Invalid prompt", content: { "application/json": { schema: ErrorSchema } } },
     502: { description: "The image model failed", content: { "application/json": { schema: ErrorSchema } } },
@@ -918,11 +934,8 @@ app.openapi(generateIllustrationRoute, async (c) => {
   try {
     const image = await generateTransparentIllustration(c.env.OPENROUTER_API_KEY, prompt);
     const ext = image.mime === "image/jpeg" ? "jpg" : image.mime.split("/")[1] || "png";
-    const reverseTime = String(Number.MAX_SAFE_INTEGER - Date.now()).padStart(16, "0");
-    const filename = `0-${reverseTime}-${crypto.randomUUID()}.${ext}`;
-    const label = prompt.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 80) || "Illustration";
-    const url = await putUpload(filename, image.bytes, image.mime, `${label}.${ext}`);
-    return c.json({ url }, 200);
+    const element = await putElement(c.env.UPLOADS, image.bytes, image.mime, ext, prompt, "illustration");
+    return c.json({ url: element.url, element }, 200);
   } catch (error) {
     if (error instanceof ElementError) return c.json({ error: error.message }, error.status);
     throw error;

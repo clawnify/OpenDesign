@@ -15,6 +15,7 @@ import {
 import { useEditor } from "../context";
 import { api } from "../api";
 import { UploadGallery } from "./upload-gallery";
+import { ElementGallery } from "./element-gallery";
 import { TemplateCard } from "./template-card";
 import { DesignList } from "./design-list";
 import { BrandKitPanel } from "./brand-kit-panel";
@@ -62,6 +63,7 @@ export function LeftSidebar() {
   const [activeSection, setActiveSection] = useState<Section | null>("templates");
   const [uploading, setUploading] = useState(false);
   const [galleryRevision, setGalleryRevision] = useState(0);
+  const [elementsRevision, setElementsRevision] = useState(0);
   const [uploadError, setUploadError] = useState("");
   const [aiKind, setAiKind] = useState<"svg" | "illustration">("svg");
   const [aiPrompt, setAiPrompt] = useState("");
@@ -79,10 +81,11 @@ export function LeftSidebar() {
       if (aiKind === "svg") {
         const { svg } = await api<{ svg: string }>("POST", "/api/elements/svg", { prompt });
         await addSvg(svg);
+        setElementsRevision((revision) => revision + 1);
       } else {
         const { url } = await api<{ url: string }>("POST", "/api/elements/illustration", { prompt });
         await addTrimmedImage(url);
-        setGalleryRevision((revision) => revision + 1);
+        setElementsRevision((revision) => revision + 1);
       }
     } catch (error) {
       setAiError(
@@ -326,10 +329,16 @@ export function LeftSidebar() {
                         {aiError
                           ? <span class="text-danger">{aiError}</span>
                           : aiKind === "svg"
-                            ? <span class="text-muted">Creates an editable vector element on the canvas.</span>
-                            : <span class="text-muted">Creates a transparent-background PNG and saves it to Uploads.</span>}
+                            ? <span class="text-muted">Creates an editable vector element and saves it below.</span>
+                            : <span class="text-muted">Creates a transparent PNG illustration and saves it below.</span>}
                       </p>
                     </div>
+
+                    <ElementGallery
+                      key={elementsRevision}
+                      onAddSvg={addSvg}
+                      onAddIllustration={addTrimmedImage}
+                    />
                   </div>
                 )}
 
