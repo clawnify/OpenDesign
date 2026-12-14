@@ -4,6 +4,7 @@ import { useContext } from "preact/hooks";
 import type { Design, Template, Page, BrandKit, CustomFont } from "./types";
 import type * as fabric from "fabric";
 import type { DesignCanvas } from "./lib/design-canvas";
+import type { ImageColorState } from "./lib/color-edits";
 import type { BrushMode } from "./lib/pixelate-brush";
 import type { Dimensions } from "./resize";
 
@@ -78,6 +79,8 @@ export interface EditorContextValue {
   cancelPixelateBrush: () => void;
   setBackground: (type: "color" | "gradient" | "image", value: string) => void;
   updateSelectedObject: (props: Record<string, unknown>) => void;
+  replaceSelectedVectorColor: (fromHex: string, toHex: string) => void;
+  setSelectedImageColors: (state: ImageColorState) => void;
   changeLayer: (action: "front" | "forward" | "backward" | "back") => void;
   deleteSelected: () => void;
   undo: () => void;

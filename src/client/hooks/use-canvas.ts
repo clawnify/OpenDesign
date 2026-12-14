@@ -10,6 +10,7 @@ import { buildColorMap, brandFontFor, isHex } from "../lib/brand";
 import { moveToPage, pageUnderObject, watchPagePreview } from "../lib/page-drag";
 import { downloadDataURL, exportPagesToPDF, renderPageToPNG, slugify } from "../lib/export";
 import { SPLIT_MAX_EDGE, alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION, type Bounds } from "../lib/layers";
+import { buildImageFilters, replaceVectorColor, type ImageColorState } from "../lib/color-edits";
 import {
   DEFAULT_BRUSH_SIZE,
   DEFAULT_PIXEL_SIZE,
@@ -950,6 +951,33 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     [getActiveCanvas, selectedObject, saveHistory]
   );
 
+  const replaceSelectedVectorColor = useCallback(
+    (fromHex: string, toHex: string) => {
+      const canvas = getActiveCanvas();
+      const pageId = activeCanvasIdRef.current;
+      if (!canvas || !pageId || !(selectedObject instanceof fabric.Group)) return;
+      if (replaceVectorColor(selectedObject, fromHex, toHex) === 0) return;
+      canvas.requestRenderAll();
+      saveHistory(pageId);
+      bumpSelection();
+    },
+    [getActiveCanvas, selectedObject, saveHistory]
+  );
+
+  const setSelectedImageColors = useCallback(
+    (state: ImageColorState) => {
+      const canvas = getActiveCanvas();
+      const pageId = activeCanvasIdRef.current;
+      if (!canvas || !pageId || !(selectedObject instanceof fabric.FabricImage)) return;
+      selectedObject.filters = buildImageFilters(state);
+      selectedObject.applyFilters();
+      canvas.requestRenderAll();
+      saveHistory(pageId);
+      bumpSelection();
+    },
+    [getActiveCanvas, selectedObject, saveHistory]
+  );
+
   const changeLayer = useCallback(
     (action: "front" | "forward" | "backward" | "back") => {
       const canvas = getActiveCanvas();
@@ -1374,6 +1402,8 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     cancelPixelateBrush,
     setBackground,
     updateSelectedObject,
+    replaceSelectedVectorColor,
+    setSelectedImageColors,
     changeLayer,
     deleteSelected,
     undo,
