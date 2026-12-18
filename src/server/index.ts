@@ -11,6 +11,9 @@ import { ElementError, generateSvgElement, generateTransparentIllustration } fro
 type Env = RenderEnv & { Bindings: RenderEnv["Bindings"] & {
   /** Resolved by the Clawnify platform from the org's own key or its plan credits. */
   OPENROUTER_API_KEY?: string;
+  /** Set next to the key: OpenRouter's EU address when the workspace keeps its
+   *  AI processing in the EU, the global one otherwise. */
+  OPENROUTER_BASE_URL?: string;
 } };
 
 import { newPageCanvas } from "../shared/page-background.js";
@@ -834,7 +837,7 @@ app.openapi(splitLayers, async (c) => {
   }
   if (source.bytes.length > 15 * 1024 * 1024) return c.json({ error: "Images to split must be at most 15 MB." }, 400);
   try {
-    const layers = await splitImage(c.env.OPENROUTER_API_KEY, source);
+    const layers = await splitImage(c.env.OPENROUTER_API_KEY, source, c.env.OPENROUTER_BASE_URL);
     const label = (name || "Image").replace(/[\x00-\x1f\x7f]/g, "").slice(0, 200);
     const reverseTime = String(Number.MAX_SAFE_INTEGER - Date.now()).padStart(16, "0");
     const stored = await Promise.all(layers.map(async (layer, i) => {
@@ -888,7 +891,7 @@ const generateSvgRoute = createRoute({
 app.openapi(generateSvgRoute, async (c) => {
   const { prompt } = c.req.valid("json");
   try {
-    const svg = await generateSvgElement(c.env.OPENROUTER_API_KEY, prompt);
+    const svg = await generateSvgElement(c.env.OPENROUTER_API_KEY, prompt, c.env.OPENROUTER_BASE_URL);
     const element = await putElement(
       c.env.UPLOADS,
       new TextEncoder().encode(svg),
@@ -932,7 +935,7 @@ const generateIllustrationRoute = createRoute({
 app.openapi(generateIllustrationRoute, async (c) => {
   const { prompt } = c.req.valid("json");
   try {
-    const image = await generateTransparentIllustration(c.env.OPENROUTER_API_KEY, prompt);
+    const image = await generateTransparentIllustration(c.env.OPENROUTER_API_KEY, prompt, c.env.OPENROUTER_BASE_URL);
     const ext = image.mime === "image/jpeg" ? "jpg" : image.mime.split("/")[1] || "png";
     const element = await putElement(c.env.UPLOADS, image.bytes, image.mime, ext, prompt, "illustration");
     return c.json({ url: element.url, element }, 200);

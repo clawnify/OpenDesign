@@ -2,10 +2,18 @@
 //  1. SVG elements (vector graphics parsed directly into Fabric objects)
 //  2. Transparent-background illustrations (RGBA PNGs via Nano Banana 3)
 
-import { parseDataUrl, SPLIT_TYPES, type LayerImage } from "./layers.js";
+import {
+  isRegionRefusal,
+  openRouterBase,
+  parseDataUrl,
+  REGION_IMAGE_MESSAGE,
+  SPLIT_TYPES,
+  type LayerImage,
+} from "./layers.js";
 
-const OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-const SVG_MODEL = "google/gemini-2.5-flash";
+// Gemini 3.1 Flash Lite answers on OpenRouter's global and EU addresses;
+// Gemini 2.5 Flash, used before, has no EU provider.
+const SVG_MODEL = "google/gemini-3.1-flash-lite";
 const ILLUSTRATION_MODEL = "google/gemini-nano-banana-3";
 const SVG_TIMEOUT_MS = 60_000;
 const ILLUSTRATION_TIMEOUT_MS = 180_000;
@@ -64,13 +72,17 @@ export function extractAndSanitizeSvg(raw: string): string | null {
   return svg.trim();
 }
 
-export async function generateSvgElement(apiKey: string | undefined, prompt: string): Promise<string> {
+export async function generateSvgElement(
+  apiKey: string | undefined,
+  prompt: string,
+  baseUrl?: string,
+): Promise<string> {
   if (!apiKey) {
     throw new ElementError("AI element generation needs an OpenRouter key. Set OPENROUTER_API_KEY for this app.", 503);
   }
   let res: Response;
   try {
-    res = await fetch(OPENROUTER_ENDPOINT, {
+    res = await fetch(`${openRouterBase(baseUrl)}/chat/completions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -110,6 +122,7 @@ export async function generateSvgElement(apiKey: string | undefined, prompt: str
 export async function generateTransparentIllustration(
   apiKey: string | undefined,
   prompt: string,
+  baseUrl?: string,
 ): Promise<LayerImage> {
   if (!apiKey) {
     throw new ElementError("AI illustration generation needs an OpenRouter key. Set OPENROUTER_API_KEY for this app.", 503);
@@ -122,7 +135,7 @@ export async function generateTransparentIllustration(
 
   let res: Response;
   try {
-    res = await fetch(OPENROUTER_ENDPOINT, {
+    res = await fetch(`${openRouterBase(baseUrl)}/chat/completions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -143,6 +156,7 @@ export async function generateTransparentIllustration(
 
   if (!res.ok) {
     console.error("illustration generation failed", res.status, body?.error?.message);
+    if (isRegionRefusal(res.status, body?.error?.message)) throw new ElementError(REGION_IMAGE_MESSAGE, 503);
     if (res.status === 401) throw new ElementError("The OpenRouter key was rejected. Check OPENROUTER_API_KEY.", 503);
     if (res.status === 402) throw new ElementError("There are no credits left for image generation.", 503);
     throw new ElementError("The image model could not generate that illustration. Try again.", 502);
