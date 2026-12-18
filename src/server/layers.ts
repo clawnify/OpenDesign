@@ -5,7 +5,20 @@
 // does not always return the number of layers asked for, so the count is open.
 
 const MODEL = "google/gemini-nano-banana-3";
-const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
+
+/** OpenRouter's address for this workspace. The platform sets OPENROUTER_BASE_URL
+ *  to the EU address when the workspace keeps its AI processing in the EU; the
+ *  fallback is for running outside Clawnify only. */
+export const openRouterBase = (configured?: string) =>
+  (configured ?? "https://openrouter.ai/api/v1").replace(/\/+$/, "");
+
+/** OpenRouter refuses a model with no provider in the workspace's data region
+ *  (404, "No endpoints found supporting your data region"). Its EU address
+ *  serves no image model, so image features are off for an EU workspace. */
+export const isRegionRefusal = (status: number, message?: string) =>
+  status === 404 && /data region/i.test(message ?? "");
+export const REGION_IMAGE_MESSAGE =
+  "AI images are not available while this workspace keeps its AI processing in the EU.";
 /** A complex split can take several minutes. */
 const TIMEOUT_MS = 300_000;
 
@@ -50,13 +63,17 @@ function toDataUrl({ mime, bytes }: LayerImage): string {
 }
 
 /** The layers, background first. Throws SplitError with a message for the user. */
-export async function splitImage(apiKey: string | undefined, image: LayerImage): Promise<LayerImage[]> {
+export async function splitImage(
+  apiKey: string | undefined,
+  image: LayerImage,
+  baseUrl?: string,
+): Promise<LayerImage[]> {
   if (!apiKey) {
     throw new SplitError("Splitting into layers needs an OpenRouter key. Set OPENROUTER_API_KEY for this app.", 503);
   }
   let res: Response;
   try {
-    res = await fetch(ENDPOINT, {
+    res = await fetch(`${openRouterBase(baseUrl)}/chat/completions`, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -83,6 +100,7 @@ export async function splitImage(apiKey: string | undefined, image: LayerImage):
     | null;
   if (!res.ok) {
     console.error("layer split failed", res.status, body?.error?.message);
+    if (isRegionRefusal(res.status, body?.error?.message)) throw new SplitError(REGION_IMAGE_MESSAGE, 503);
     if (res.status === 401) throw new SplitError("The OpenRouter key was rejected. Check OPENROUTER_API_KEY.", 503);
     if (res.status === 402) throw new SplitError("There are no credits left for image generation.", 503);
     throw new SplitError("The image model could not split this image. Try again.", 502);
