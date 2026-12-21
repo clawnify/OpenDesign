@@ -29,6 +29,19 @@ export function useDesigns(
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const designLoadRef = useRef(0);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const hasUnsavedChanges = saveStatus !== "saved" || collaboration.conflict !== null;
+
+  // Keep edits that have not finished saving from disappearing on a reload.
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeUnload);
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [hasUnsavedChanges]);
+
   const updatePages = useCallback((next: Page[] | ((pages: Page[]) => Page[])) => {
     const updated = typeof next === "function" ? next(pagesRef.current) : next;
     pagesRef.current = updated;
