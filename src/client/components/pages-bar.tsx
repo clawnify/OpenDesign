@@ -1,36 +1,51 @@
 import { useState, useRef, useEffect } from "preact/hooks";
 import * as fabric from "fabric";
 import { Plus, MoreHorizontal, Copy, Trash2, Pencil, ChevronUp, ChevronDown } from "lucide-preact";
+import { readCanvas } from "../../shared/canvas-merge";
+import { fitAll } from "../lib/fit-text";
+import { pageThumbLayout } from "../lib/page-thumb";
 import { useEditor } from "../context";
 import type { Page } from "../types";
 
 function PageThumb({ page, width, height }: { page: Page; width: number; height: number }) {
   const [src, setSrc] = useState<string | null>(null);
-  const prevJsonRef = useRef<string>("");
+  const prevKeyRef = useRef<string>("");
 
   useEffect(() => {
-    if (page.canvas_json === prevJsonRef.current) return;
-    prevJsonRef.current = page.canvas_json;
+    const key = `${width}x${height}:${page.canvas_json}`;
+    if (key === prevKeyRef.current) return;
+    prevKeyRef.current = key;
 
-    const el = document.createElement("canvas");
-    const sc = new fabric.StaticCanvas(el, { width, height });
+    let parsed;
     try {
-      const parsed = JSON.parse(page.canvas_json);
-      sc.loadFromJSON(parsed).then(() => {
-        sc.renderAll();
-        const multiplier = Math.min(200 / width, 200 / height, 1);
-        setSrc(sc.toDataURL({ format: "png", multiplier }));
-        sc.dispose();
-      });
+      parsed = readCanvas(page.canvas_json || "{}");
     } catch {
-      sc.dispose();
+      return;
     }
+
+    let live = true;
+    const el = document.createElement("canvas");
+    const sc = new fabric.StaticCanvas(el, { width, height, backgroundColor: "#ffffff" });
+    sc.loadFromJSON(parsed)
+      .then(() => {
+        if (!live) return;
+        fitAll(sc);
+        sc.renderAll();
+        const multiplier = Math.min(240 / width, 240 / height, 1);
+        setSrc(sc.toDataURL({ format: "png", multiplier }));
+      })
+      .catch(() => {})
+      .finally(() => sc.dispose());
+
+    return () => {
+      live = false;
+    };
   }, [page.canvas_json, width, height]);
 
   return src ? (
-    <img src={src} class="rounded-xs w-full h-full object-cover" alt={page.title} />
+    <img src={src} class="max-w-full max-h-full object-contain" alt={page.title} />
   ) : (
-    <div class="rounded-xs w-full h-full bg-surface-sunken" />
+    <div class="w-full h-full bg-surface-sunken" />
   );
 }
 
@@ -88,6 +103,8 @@ export function PagesBar() {
 
   if (pages.length === 0) return null;
 
+  const thumb = pageThumbLayout(canvasWidth, canvasHeight);
+
   return (
     <div class="bg-surface border-t border-border shrink-0">
       {/* Collapsed bar — always visible */}
@@ -112,16 +129,19 @@ export function PagesBar() {
           {pages.map((page) => {
             const isActive = page.id === activePageId;
             return (
-              <div key={page.id} class="relative flex-shrink-0 group">
+              <div key={page.id} class="relative flex-shrink-0 group flex flex-col items-center">
                 <div
-                  class={`relative flex flex-col items-center gap-1 cursor-pointer rounded-sm p-1 ${
+                  class={`relative flex items-center justify-center cursor-pointer rounded-sm p-1 ${
                     isActive ? "bg-surface-sunken outline-2 outline-selection" : "hover:bg-surface-sunken"
                   }`}
                   aria-current={isActive ? "page" : undefined}
                   onClick={() => handlePageClick(page.id)}
-                  style={{ width: 88 }}
+                  style={{ width: thumb.tileWidth, height: thumb.tileHeight }}
                 >
-                  <div class="rounded w-full overflow-hidden" style={{ height: 50 }}>
+                  <div
+                    class="rounded-xs overflow-hidden flex items-center justify-center bg-surface-sunken border border-border/50"
+                    style={{ width: thumb.thumbWidth, height: thumb.thumbHeight }}
+                  >
                     <PageThumb page={page} width={canvasWidth} height={canvasHeight} />
                   </div>
                   <button
@@ -136,11 +156,11 @@ export function PagesBar() {
                     <MoreHorizontal size={14} class="text-muted" />
                   </button>
                 </div>
-                <div class="mt-0.5 text-center" style={{ width: 88 }}>
+                <div class="mt-0.5 text-center" style={{ width: thumb.labelWidth }}>
                   {renamingId === page.id ? (
                     <input
                       ref={renameRef}
-                      class="field h-6 px-1 text-center text-fine"
+                      class="field h-6 px-1 text-center text-fine w-full"
                       value={renameValue}
                       onInput={(e) => setRenameValue((e.target as HTMLInputElement).value)}
                       onBlur={finishRename}
@@ -199,16 +219,21 @@ export function PagesBar() {
           })}
 
           {/* Built like a page (a tile, then its name) so its top and its label
-              line up with the pages beside it. The tile is a page tile's size:
-              88px wide, a 50px thumbnail plus 4px padding above and below. */}
+              line up with the pages beside it at the design's aspect ratio. */}
           <button
-            class="group flex-shrink-0 flex flex-col p-0 bg-transparent border-none cursor-pointer"
+            class="group flex-shrink-0 flex flex-col items-center p-0 bg-transparent border-none cursor-pointer"
             onClick={() => addPage()}
           >
-            <span class="dropzone flex items-center justify-center rounded-sm group-hover:bg-surface-sunken group-hover:text-foreground" style={{ width: 88, height: 58 }}>
+            <span
+              class="dropzone flex items-center justify-center rounded-sm group-hover:bg-surface-sunken group-hover:text-foreground"
+              style={{ width: thumb.tileWidth, height: thumb.tileHeight }}
+            >
               <Plus size={16} />
             </span>
-            <span class="mt-0.5 text-fine text-muted text-center group-hover:text-foreground" style={{ width: 88 }}>
+            <span
+              class="mt-0.5 text-fine text-muted text-center group-hover:text-foreground"
+              style={{ width: thumb.labelWidth }}
+            >
               Add page
             </span>
           </button>

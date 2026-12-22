@@ -11,6 +11,11 @@ import { moveToPage, pageUnderObject, watchPagePreview } from "../lib/page-drag"
 import { downloadDataURL, exportPagesToPDF, renderPageToPNG, slugify } from "../lib/export";
 import { SPLIT_MAX_EDGE, alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION, type Bounds } from "../lib/layers";
 import { buildImageFilters, replaceVectorColor, type ImageColorState } from "../lib/color-edits";
+import {
+  NUDGE_COMMIT_DELAY_MS,
+  applyNudgeToObject,
+  arrowNudgeDelta,
+} from "../lib/canvas-nudge";
 import { applyZoomControlMetrics } from "../lib/image-controls";
 import {
   createCropControls,
@@ -217,6 +222,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
 
   const cropSessionRef = useRef<CropSession | null>(null);
   const [cropActive, setCropActive] = useState(false);
+  const nudgeCommitRef = useRef<{ pageId: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+
+  useEffect(() => () => {
+    if (nudgeCommitRef.current) {
+      clearTimeout(nudgeCommitRef.current.timer);
+      nudgeCommitRef.current = null;
+    }
+  }, []);
 
   const teardownCropSession = useCallback((restoreOriginal: boolean, reselect = true) => {
     const session = cropSessionRef.current;
@@ -288,6 +301,10 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     if (isRestoringRef.current.has(pageId)) return;
     const canvas = canvasMapRef.current.get(pageId);
     if (!canvas) return;
+    if (nudgeCommitRef.current?.pageId === pageId) {
+      clearTimeout(nudgeCommitRef.current.timer);
+      nudgeCommitRef.current = null;
+    }
     // An edit lands on top of the resize. Restoring the snapshot would now
     // throw this work away too, so the resize stops being undoable here.
     if (resizeSnapshotRef.current) {
@@ -312,6 +329,33 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     onChangeRef.current(immediate);
   }, [updateUndoRedoState, serializeCanvasStable]);
 
+  const flushNudgeHistory = useCallback((onlyPageId?: string) => {
+    const pending = nudgeCommitRef.current;
+    if (!pending) return;
+    if (onlyPageId && pending.pageId !== onlyPageId) return;
+    clearTimeout(pending.timer);
+    nudgeCommitRef.current = null;
+    saveHistory(pending.pageId);
+  }, [saveHistory]);
+
+  const scheduleNudgeHistory = useCallback((pageId: string) => {
+    const pending = nudgeCommitRef.current;
+    if (pending) {
+      clearTimeout(pending.timer);
+      nudgeCommitRef.current = null;
+      if (pending.pageId !== pageId) {
+        saveHistory(pending.pageId);
+      }
+    }
+    const timer = setTimeout(() => {
+      if (nudgeCommitRef.current?.timer === timer) {
+        nudgeCommitRef.current = null;
+        saveHistory(pageId);
+      }
+    }, NUDGE_COMMIT_DELAY_MS);
+    nudgeCommitRef.current = { pageId, timer };
+  }, [saveHistory]);
+
   const commitCropSession = useCallback((reselect = true) => {
     const session = cropSessionRef.current;
     if (!session) return;
@@ -329,6 +373,10 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   }, [teardownCropSession, saveHistory]);
 
   const unregisterCanvas = useCallback((pageId: string) => {
+    if (nudgeCommitRef.current?.pageId === pageId) {
+      clearTimeout(nudgeCommitRef.current.timer);
+      nudgeCommitRef.current = null;
+    }
     if (pixelateSessionRef.current?.pageId === pageId) {
       teardownPixelateSession(true, false);
     }
@@ -350,6 +398,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   const setActiveCanvas = useCallback((pageId: string) => {
     const prevId = activeCanvasIdRef.current;
     if (prevId === pageId) return;
+    flushNudgeHistory();
     if (pixelateSessionRef.current) {
       teardownPixelateSession(true, false);
     }
@@ -370,7 +419,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     setActiveCanvasId(pageId);
     setSelectedObject(null);
     updateUndoRedoState();
-  }, [updateUndoRedoState, teardownPixelateSession, commitCropSession]);
+  }, [updateUndoRedoState, flushNudgeHistory, teardownPixelateSession, commitCropSession]);
 
   const registerCanvas = useCallback((pageId: string, canvas: DesignCanvas) => {
     canvasMapRef.current.set(pageId, canvas);
@@ -755,6 +804,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   }, [pixelateBrushSize, pixelateMode, drawBrushCursor]);
 
   const startPixelateBrush = useCallback(() => {
+    flushNudgeHistory();
     const canvas = getActiveCanvas() as DesignCanvas | null;
     const pageId = activeCanvasIdRef.current;
     const image = selectedObject;
@@ -912,7 +962,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     setPixelateStrokeCount(0);
     setPixelateHasChanges(false);
     setPixelateBrushActive(true);
-  }, [getActiveCanvas, selectedObject, drawBrushCursor]);
+  }, [getActiveCanvas, selectedObject, drawBrushCursor, flushNudgeHistory]);
 
   const undoPixelateStroke = useCallback(() => {
     const session = pixelateSessionRef.current;
@@ -1043,6 +1093,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   }, []);
 
   const startImageCrop = useCallback((explicitTarget?: fabric.FabricImage) => {
+    flushNudgeHistory();
     const canvas = getActiveCanvas() as DesignCanvas | null;
     const pageId = activeCanvasIdRef.current;
     const image = explicitTarget ?? selectedObject;
@@ -1140,7 +1191,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     setSelectedObject(image);
     canvas.requestRenderAll();
     setCropActive(true);
-  }, [getActiveCanvas, selectedObject, applyImageCrop]);
+  }, [getActiveCanvas, selectedObject, applyImageCrop, flushNudgeHistory]);
 
   // ── Background ──────────────────────────────────────────────────────
 
@@ -1245,6 +1296,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   );
 
   const deleteSelected = useCallback(() => {
+    flushNudgeHistory();
     const canvas = getActiveCanvas();
     if (!canvas) return;
     const active = canvas.getActiveObjects();
@@ -1252,7 +1304,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     active.forEach((obj) => canvas.remove(obj));
     canvas.discardActiveObject();
     canvas.requestRenderAll();
-  }, [getActiveCanvas]);
+  }, [getActiveCanvas, flushNudgeHistory]);
 
   // ── Undo / Redo ─────────────────────────────────────────────────────
 
@@ -1281,12 +1333,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
 
   const undo = useCallback(() => {
     if (cropSessionRef.current) teardownCropSession(true, false);
+    flushNudgeHistory();
     restoreFromHistory(-1);
-  }, [restoreFromHistory, teardownCropSession]);
+  }, [restoreFromHistory, teardownCropSession, flushNudgeHistory]);
   const redo = useCallback(() => {
     if (cropSessionRef.current) teardownCropSession(true, false);
+    flushNudgeHistory();
     restoreFromHistory(1);
-  }, [restoreFromHistory, teardownCropSession]);
+  }, [restoreFromHistory, teardownCropSession, flushNudgeHistory]);
 
   // ── Canvas size ─────────────────────────────────────────────────────
 
@@ -1322,6 +1376,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       }
       if (from.width === to.width && from.height === to.height) return;
       if (cropSessionRef.current) commitCropSession(false);
+      flushNudgeHistory();
 
       const pages = new Map<string, string>();
       for (const [pageId, canvas] of canvasMapRef.current) {
@@ -1345,12 +1400,16 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       }
       onChangeRef.current();
     },
-    [applyDimensions, getCanvasSize, updateUndoRedoState, commitCropSession]
+    [applyDimensions, getCanvasSize, updateUndoRedoState, commitCropSession, flushNudgeHistory]
   );
 
   // Restores the frame and every page's artwork together.
   const undoResize = useCallback(() => {
     if (cropSessionRef.current) teardownCropSession(true, false);
+    if (nudgeCommitRef.current) {
+      clearTimeout(nudgeCommitRef.current.timer);
+      nudgeCommitRef.current = null;
+    }
     const snapshot = resizeSnapshotRef.current;
     if (!snapshot) return;
     resizeSnapshotRef.current = null;
@@ -1477,6 +1536,10 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     }
     for (const {object, geometry} of moves) canvas.moveLayer(object, geometry);
     if (moves.length) {
+      if (nudgeCommitRef.current?.pageId === pageId) {
+        clearTimeout(nudgeCommitRef.current.timer);
+        nudgeCommitRef.current = null;
+      }
       canvas.requestRenderAll();
       // Undo snapshots predating a remote move would undo another editor's work.
       historyMapRef.current.set(pageId, {entries: [{json: serializeCanvasStable(pageId, canvas)}], index: 0});
@@ -1492,6 +1555,10 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   const loadTemplate = useCallback(
     (template: Template) => {
       if (cropSessionRef.current) teardownCropSession(true, false);
+      if (nudgeCommitRef.current) {
+        clearTimeout(nudgeCommitRef.current.timer);
+        nudgeCommitRef.current = null;
+      }
       // The template brings its own frame and artwork, so nothing is reflowed.
       applyDimensions(template.width, template.height);
       resizeSnapshotRef.current = null;
@@ -1526,6 +1593,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   const applyBrandKit = useCallback(
     (kit: BrandKit) => {
       if (cropSessionRef.current) commitCropSession(false);
+      flushNudgeHistory();
       const canvas = getActiveCanvas();
       const pageId = activeCanvasIdRef.current;
       if (!canvas || !pageId) return;
@@ -1558,7 +1626,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       saveHistory(pageId);
       bumpSelection();
     },
-    [getActiveCanvas, saveHistory, commitCropSession]
+    [getActiveCanvas, saveHistory, commitCropSession, flushNudgeHistory]
   );
 
   // ── Keyboard shortcuts ──────────────────────────────────────────────
@@ -1618,6 +1686,22 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         return;
       }
       if (inField) return;
+      const inMenu = Boolean(target?.closest("[role='menu'], [role='listbox'], [role='radiogroup'], [role='tablist'], [role='slider']"));
+      const nudge = !inMenu ? arrowNudgeDelta(e) : null;
+      if (nudge && !isTextEditing()) {
+        const canvas = getActiveCanvas();
+        const pageId = activeCanvasIdRef.current;
+        const activeObj = canvas?.getActiveObject();
+        if (canvas && pageId && activeObj) {
+          e.preventDefault();
+          if (applyNudgeToObject(activeObj, nudge)) {
+            canvas.requestRenderAll();
+            bumpSelection();
+            scheduleNudgeHistory(pageId);
+          }
+          return;
+        }
+      }
       if (meta && e.key === "z" && !e.shiftKey) {
         e.preventDefault();
         undo();
@@ -1637,13 +1721,13 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [undo, redo, changeLayer, deleteSelected, cancelPixelateBrush, applyPixelateBrush, undoPixelateStroke, cancelImageCrop, applyImageCrop]);
+  }, [getActiveCanvas, scheduleNudgeHistory, undo, redo, changeLayer, deleteSelected, cancelPixelateBrush, applyPixelateBrush, undoPixelateStroke, cancelImageCrop, applyImageCrop]);
 
   function isTextEditing(): boolean {
     const canvas = getActiveCanvas();
     if (!canvas) return false;
     const obj = canvas.getActiveObject();
-    return obj instanceof fabric.Textbox && obj.isEditing === true;
+    return obj instanceof fabric.IText && obj.isEditing === true;
   }
 
   return {
