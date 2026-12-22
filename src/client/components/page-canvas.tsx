@@ -4,6 +4,19 @@ import { DesignCanvas } from "../lib/design-canvas";
 import { watchDragScroll } from "../lib/drag-scroll";
 import { readCanvas } from "../../shared/canvas-merge";
 import { fitAll } from "../lib/fit-text";
+import {
+  applyZoomControlMetrics,
+  controlScaleForZoom,
+  ensureOwnControls,
+  installProportionalImageControls,
+  needsProportionalControls,
+} from "../lib/image-controls";
+import {
+  isDoubleTapOnResizeHandle,
+  isResizeControlKey,
+  type TapRecord,
+} from "../lib/image-crop";
+import { attachAlignmentGuides } from "../lib/alignment-guides";
 import * as fabric from "fabric";
 import { useEditor } from "../context";
 import type { Page } from "../types";
@@ -34,7 +47,7 @@ export function PageCanvas({revision, ...props}: PageCanvasProps & {revision: nu
 }
 
 function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: PageCanvasProps & {saved: {current: SavedSelection}}) {
-  const { dragPreviews, registerCanvas, unregisterCanvas, canvasReady, pageView, editors, activePageId, zoom } = useEditor();
+  const { dragPreviews, registerCanvas, unregisterCanvas, canvasReady, pageView, editors, activePageId, zoom, cropActive, startImageCrop } = useEditor();
   const canvasElRef = useRef<HTMLCanvasElement>(null);
   const fabricRef = useRef<fabric.Canvas | null>(null);
   const [markers, setMarkers] = useState<{id: string; name: string; hue: number; labelRow: number; left: number; top: number; width: number; height: number}[]>([]);
@@ -42,6 +55,15 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
   activeRef.current = activePageId === page.id;
   const onActivateRef = useRef(onActivate);
   onActivateRef.current = onActivate;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const sizeRef = useRef({ width, height });
+  sizeRef.current = { width, height };
+  const cropActiveRef = useRef(cropActive);
+  cropActiveRef.current = cropActive;
+  const startImageCropRef = useRef(startImageCrop);
+  startImageCropRef.current = startImageCrop;
+  const lastHandleTapRef = useRef<TapRecord | null>(null);
 
   useEffect(() => {
     if (!canvasElRef.current || fabricRef.current) return;
@@ -65,6 +87,8 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
     // like the rest of the interface (the canvas cannot read a CSS variable).
     const selection =
       getComputedStyle(document.documentElement).getPropertyValue("--selection").trim() || "#4977ed";
+    const guideColor =
+      getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#df3656";
 
     // Custom control appearance — applied per-object via object:added
     const CONTROL_STYLE = {
@@ -78,7 +102,8 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
       cornerStyle: "circle" as const,
     };
 
-    // Custom render for corner controls (white circles with a selection-colour stroke)
+    // Custom render for corner controls (white circles with a selection-colour stroke).
+    // Scaled inversely by zoom so handles stay a constant screen size when zooming out.
     const renderCircleCorner = (
       ctx: CanvasRenderingContext2D,
       left: number,
@@ -86,9 +111,11 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
       _styleOverride: unknown,
       _fabricObject: fabric.FabricObject,
     ) => {
+      const inv = controlScaleForZoom(zoomRef.current);
       const size = 14;
       ctx.save();
       ctx.translate(left, top);
+      ctx.scale(inv, inv);
       ctx.beginPath();
       ctx.arc(0, 0, size / 2, 0, Math.PI * 2);
       ctx.fillStyle = "#ffffff";
@@ -99,19 +126,23 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
       ctx.restore();
     };
 
-    // Custom render for side controls (rounded pill handles)
+    // Custom render for side controls (rounded pill handles), constant screen size
+    // across zoom levels and aligned with the object's rotation.
     const renderPillControl = (horizontal: boolean) => {
       return (
         ctx: CanvasRenderingContext2D,
         left: number,
         top: number,
         _styleOverride: unknown,
-        _fabricObject: fabric.FabricObject,
+        fabricObject: fabric.FabricObject,
       ) => {
+        const inv = controlScaleForZoom(zoomRef.current);
         const w = horizontal ? 28 : 8;
         const h = horizontal ? 8 : 28;
         ctx.save();
         ctx.translate(left, top);
+        ctx.rotate(fabric.util.degreesToRadians(fabricObject.getTotalAngle()));
+        ctx.scale(inv, inv);
         ctx.beginPath();
         ctx.roundRect(-w / 2, -h / 2, w, h, 4);
         ctx.fillStyle = "#ffffff";
@@ -125,31 +156,36 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
 
     // Apply custom controls to an object
     const applyCustomControls = (obj: fabric.FabricObject) => {
+      if (needsProportionalControls(obj)) {
+        installProportionalImageControls(obj);
+      } else if (obj instanceof fabric.ActiveSelection) {
+        // When an image is Shift-deselected out of an ActiveSelection, Fabric
+        // reuses the same instance: restore fresh default controls so shapes
+        // don't stay aspect-ratio-locked.
+        obj.controls = fabric.controlsUtils.createObjectDefaultControls();
+      } else {
+        ensureOwnControls(obj);
+      }
       obj.set(CONTROL_STYLE);
-      // Override corner renders
+      // Override corner and edge renders
       if (obj.controls) {
-        for (const key of ["tl", "tr", "bl", "br"]) {
+        for (const key of ["tl", "tr", "bl", "br", "mtr"]) {
           if (obj.controls[key]) {
             obj.controls[key].render = renderCircleCorner;
-            obj.controls[key].sizeX = 18;
-            obj.controls[key].sizeY = 18;
           }
         }
         for (const key of ["mt", "mb"]) {
           if (obj.controls[key]) {
             obj.controls[key].render = renderPillControl(true);
-            obj.controls[key].sizeX = 32;
-            obj.controls[key].sizeY = 12;
           }
         }
         for (const key of ["ml", "mr"]) {
           if (obj.controls[key]) {
             obj.controls[key].render = renderPillControl(false);
-            obj.controls[key].sizeX = 12;
-            obj.controls[key].sizeY = 32;
           }
         }
       }
+      applyZoomControlMetrics(obj, zoomRef.current);
     };
 
     // Apply to all existing objects
@@ -164,6 +200,25 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
         if (obj.get("_isBgImage")) obj.set({ selectable: false, evented: false });
         applyCustomControls(obj);
       }
+    });
+
+    // Multi-selections get zoom-invariant custom handles too, and lock aspect
+    // ratio whenever they include an image.
+    const applySelectionControls = () => {
+      const active = c.getActiveObject();
+      if (active instanceof fabric.ActiveSelection) {
+        applyCustomControls(active);
+      }
+    };
+    c.on("selection:created", applySelectionControls);
+    c.on("selection:updated", applySelectionControls);
+
+    // Attach alignment guides before `ready()` registers `dragPreviews` and
+    // `watchPagePreview`, so snapping updates coordinates before peers read them.
+    const stopAlignmentGuides = attachAlignmentGuides(c, {
+      getSize: () => sizeRef.current,
+      getZoom: () => zoomRef.current,
+      color: guideColor,
     });
 
     // Load page content
@@ -206,13 +261,37 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
 
     if (!initial || initial === "{}") ready();
 
-    // On mouse down, activate this canvas (use ref to avoid stale closure)
-    c.on("mouse:down", () => onActivateRef.current());
+    // On mouse down, activate this canvas and detect double-tap on a resize
+    // edge/corner of an image to enter crop mode.
+    c.on("mouse:down", (opt) => {
+      onActivateRef.current();
+      if (cropActiveRef.current) return;
+      const target = opt.target;
+      const corner = target?.getActiveControl()?.key;
+      if (target instanceof fabric.FabricImage && isResizeControlKey(corner)) {
+        const tap: TapRecord = { target, corner, time: performance.now() };
+        if (isDoubleTapOnResizeHandle(lastHandleTapRef.current, tap)) {
+          lastHandleTapRef.current = null;
+          // Cancel the in-flight resize transform started by Fabric on the 2nd tap
+          (c as unknown as { _currentTransform: unknown })._currentTransform = null;
+          startImageCropRef.current(target);
+        } else {
+          lastHandleTapRef.current = tap;
+        }
+      } else {
+        lastHandleTapRef.current = null;
+      }
+    });
+    // Completing a resize drag should not count as the first tap of a double-tap
+    c.on("object:scaling", () => {
+      lastHandleTapRef.current = null;
+    });
 
     fabricRef.current = c;
     const stopWatchingDrag = scrollAreaRef.current && watchDragScroll(c, scrollAreaRef.current);
 
     return () => {
+      stopAlignmentGuides();
       stopWatchingDrag?.();
       stopDrag?.();
       stopPagePreview?.();
@@ -267,6 +346,22 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
     c.setViewportTransform([dpr, 0, 0, dpr, 0, 0]);
     c.requestRenderAll();
   }, [width, height]);
+
+  // Keep handle hit areas, border thickness, and rotation handle offset at a
+  // constant screen size whenever the canvas zooms in or out.
+  useEffect(() => {
+    const c = fabricRef.current;
+    if (!c) return;
+    const active = c.getActiveObject();
+    for (const obj of c.getObjects()) {
+      const isCroppingThis = cropActive && obj === active;
+      applyZoomControlMetrics(obj, zoom, isCroppingThis ? { padding: 0 } : undefined);
+    }
+    if (active instanceof fabric.ActiveSelection) {
+      applyZoomControlMetrics(active, zoom);
+    }
+    c.requestRenderAll();
+  }, [zoom, cropActive]);
 
   return (
     <>

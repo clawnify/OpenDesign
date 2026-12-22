@@ -11,6 +11,7 @@ export function CanvasArea() {
   const {
     pageView, pages, activePageId, loadedDesignId, canvas, setActiveCanvas, canvasWidth, canvasHeight,
     zoom, zoomToFit, setZoomRaw, setFitScale, fitScale, addPage, duplicatePage, deletePage, renamePage,
+    cropActive, applyImageCrop,
   } = useEditor();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -121,6 +122,7 @@ export function CanvasArea() {
       style={{ cursor: isPanning ? "grabbing" : "grab" }}
       onPointerDown={(event) => {
         if (event.button !== 0 || (event.target as Element).closest("[data-page-id], button, input")) return;
+        if (cropActive) applyImageCrop();
         canvas?.discardActiveObject();
         canvas?.requestRenderAll();
         dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y };

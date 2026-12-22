@@ -77,6 +77,11 @@ export interface EditorContextValue {
   clearPixelateStrokes: () => void;
   applyPixelateBrush: () => Promise<void>;
   cancelPixelateBrush: () => void;
+  cropActive: boolean;
+  startImageCrop: (target?: fabric.FabricImage) => void;
+  applyImageCrop: () => void;
+  resetImageCrop: () => void;
+  cancelImageCrop: () => void;
   setBackground: (type: "color" | "gradient" | "image", value: string) => void;
   updateSelectedObject: (props: Record<string, unknown>) => void;
   replaceSelectedVectorColor: (fromHex: string, toHex: string) => void;

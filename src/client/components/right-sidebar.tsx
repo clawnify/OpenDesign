@@ -22,6 +22,7 @@ import {
   Check,
   X,
   ArrowLeftRight,
+  Crop,
 } from "lucide-preact";
 import * as fabric from "fabric";
 import { useEditor } from "../context";
@@ -404,6 +405,7 @@ export function RightSidebar() {
     pixelateStrokeCount, pixelateHasChanges, pixelateApplying, pixelateError,
     startPixelateBrush, undoPixelateStroke, clearPixelateStrokes,
     applyPixelateBrush, cancelPixelateBrush,
+    cropActive, startImageCrop, applyImageCrop, resetImageCrop, cancelImageCrop,
   } = useEditor();
 
   const isText = selectedObject instanceof fabric.Textbox || selectedObject instanceof fabric.IText;
@@ -417,6 +419,58 @@ export function RightSidebar() {
     typeof canvas?.backgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(canvas.backgroundColor)
       ? canvas.backgroundColor.toLowerCase()
       : "#ffffff";
+
+  if (cropActive) {
+    return (
+      <aside class="w-[17.5rem] bg-surface border-l border-border flex flex-col shrink-0 overflow-y-auto">
+        <div class="h-12 px-4 flex items-center justify-between shrink-0">
+          <h2 class="text-heading-3 text-foreground m-0">Crop image</h2>
+          <button
+            type="button"
+            class="btn btn-ghost btn-icon"
+            aria-label="Cancel crop"
+            title="Cancel (Esc)"
+            onClick={cancelImageCrop}
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        <div class="px-4 pb-4 flex flex-col gap-4">
+          <p class="text-fine text-muted m-0">
+            Drag any edge or corner handle to crop. Click outside or press Enter to apply.
+          </p>
+
+          <button
+            type="button"
+            class="btn btn-secondary w-full"
+            onClick={resetImageCrop}
+          >
+            <RotateCcw size={14} />
+            Reset crop
+          </button>
+
+          <div class="flex flex-col gap-1.5 pt-2 border-t border-border">
+            <button
+              type="button"
+              class="btn btn-primary w-full"
+              onClick={applyImageCrop}
+            >
+              <Check size={14} />
+              Done
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary w-full"
+              onClick={cancelImageCrop}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </aside>
+    );
+  }
 
   if (pixelateBrushActive) {
     return (
@@ -942,19 +996,30 @@ export function RightSidebar() {
             )}
             {canvas?.getActiveObjects().length === 1 && <div>
               <label class="field-label">Effects</label>
-              <button
-                type="button"
-                class="btn btn-secondary w-full"
-                onClick={startPixelateBrush}
-                disabled={splitting}
-              >
-                <Grid2x2 size={14} />
-                Pixelate brush
-              </button>
+              <div class="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  class="btn btn-secondary w-full"
+                  onClick={() => startImageCrop()}
+                  disabled={splitting}
+                >
+                  <Crop size={14} />
+                  Crop image
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary w-full"
+                  onClick={startPixelateBrush}
+                  disabled={splitting}
+                >
+                  <Grid2x2 size={14} />
+                  Pixelate brush
+                </button>
+              </div>
               <p class="text-fine mt-1.5 mb-0" role="status" aria-live="polite">
                 {pixelateError
                   ? <span class="text-danger">{pixelateError}</span>
-                  : <span class="text-muted">Paint over parts of the image to pixelate them.</span>}
+                  : <span class="text-muted">Double-tap any resize edge to crop, or brush to pixelate.</span>}
               </p>
             </div>}
             {canvas?.getActiveObjects().length === 1 && <div>
