@@ -158,6 +158,11 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
     const applyCustomControls = (obj: fabric.FabricObject) => {
       if (needsProportionalControls(obj)) {
         installProportionalImageControls(obj);
+      } else if (obj instanceof fabric.ActiveSelection) {
+        // When an image is Shift-deselected out of an ActiveSelection, Fabric
+        // reuses the same instance: restore fresh default controls so shapes
+        // don't stay aspect-ratio-locked.
+        obj.controls = fabric.controlsUtils.createObjectDefaultControls();
       } else {
         ensureOwnControls(obj);
       }
@@ -207,6 +212,14 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
     };
     c.on("selection:created", applySelectionControls);
     c.on("selection:updated", applySelectionControls);
+
+    // Attach alignment guides before `ready()` registers `dragPreviews` and
+    // `watchPagePreview`, so snapping updates coordinates before peers read them.
+    const stopAlignmentGuides = attachAlignmentGuides(c, {
+      getSize: () => sizeRef.current,
+      getZoom: () => zoomRef.current,
+      color: guideColor,
+    });
 
     // Load page content
     const initial = pageView(page.id)?.json ?? page.canvas_json;
@@ -276,11 +289,6 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
 
     fabricRef.current = c;
     const stopWatchingDrag = scrollAreaRef.current && watchDragScroll(c, scrollAreaRef.current);
-    const stopAlignmentGuides = attachAlignmentGuides(c, {
-      getSize: () => sizeRef.current,
-      getZoom: () => zoomRef.current,
-      color: guideColor,
-    });
 
     return () => {
       stopAlignmentGuides();

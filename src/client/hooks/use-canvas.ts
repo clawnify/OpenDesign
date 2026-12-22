@@ -269,6 +269,30 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     setCanRedo(historyStep(historyMapRef.current, pageId, 1).length > 0);
   }, []);
 
+  const serializeCanvasStable = useCallback((pageId: string, canvas: fabric.Canvas): string => {
+    const session = cropSessionRef.current;
+    if (!session || session.pageId !== pageId || !canvas.getObjects().includes(session.image)) {
+      return JSON.stringify(canvas.toJSON());
+    }
+    // Never serialize an uncommitted in-progress crop into autosave or history.
+    const { image, origCrop, origCenter } = session;
+    const liveCrop: CropBox = {
+      cropX: image.cropX || 0,
+      cropY: image.cropY || 0,
+      width: image.width || session.naturalWidth,
+      height: image.height || session.naturalHeight,
+    };
+    const liveCenter = image.getCenterPoint();
+    image.set({ cropX: origCrop.cropX, cropY: origCrop.cropY, width: origCrop.width, height: origCrop.height });
+    image.setPositionByOrigin(origCenter, "center", "center");
+    try {
+      return JSON.stringify(canvas.toJSON());
+    } finally {
+      image.set({ cropX: liveCrop.cropX, cropY: liveCrop.cropY, width: liveCrop.width, height: liveCrop.height });
+      image.setPositionByOrigin(liveCenter, "center", "center");
+    }
+  }, []);
+
   const saveHistory = useCallback((pageId: string, transfer?: readonly [string, string], immediate = false) => {
     if (isRestoringRef.current.has(pageId)) return;
     const canvas = canvasMapRef.current.get(pageId);
@@ -279,7 +303,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       resizeSnapshotRef.current = null;
       setCanUndoResize(false);
     }
-    const json = JSON.stringify(canvas.toJSON());
+    const json = serializeCanvasStable(pageId, canvas);
     let hist = historyMapRef.current.get(pageId);
     if (!hist) {
       hist = { entries: [], index: -1 };
@@ -295,7 +319,23 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     }
     updateUndoRedoState();
     onChangeRef.current(immediate);
-  }, [updateUndoRedoState]);
+  }, [updateUndoRedoState, serializeCanvasStable]);
+
+  const commitCropSession = useCallback((reselect = true) => {
+    const session = cropSessionRef.current;
+    if (!session) return;
+    const { pageId, image, origCrop } = session;
+    const changed =
+      Math.abs((image.cropX || 0) - origCrop.cropX) > 1e-3 ||
+      Math.abs((image.cropY || 0) - origCrop.cropY) > 1e-3 ||
+      Math.abs((image.width || 0) - origCrop.width) > 1e-3 ||
+      Math.abs((image.height || 0) - origCrop.height) > 1e-3;
+    teardownCropSession(false, reselect);
+    if (changed) {
+      saveHistory(pageId);
+      bumpSelection();
+    }
+  }, [teardownCropSession, saveHistory]);
 
   const unregisterCanvas = useCallback((pageId: string) => {
     if (pixelateSessionRef.current?.pageId === pageId) {
@@ -323,7 +363,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       teardownPixelateSession(true, false);
     }
     if (cropSessionRef.current) {
-      teardownCropSession(true, false);
+      commitCropSession(false);
     }
 
     // Clear selection on previous canvas
@@ -339,7 +379,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     setActiveCanvasId(pageId);
     setSelectedObject(null);
     updateUndoRedoState();
-  }, [updateUndoRedoState, teardownPixelateSession, teardownCropSession]);
+  }, [updateUndoRedoState, teardownPixelateSession, commitCropSession]);
 
   const registerCanvas = useCallback((pageId: string, canvas: DesignCanvas) => {
     canvasMapRef.current.set(pageId, canvas);
@@ -572,6 +612,8 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   // ── Split into layers ───────────────────────────────────────────────
 
   const [splitting, setSplitting] = useState(false);
+  const splittingRef = useRef(false);
+  splittingRef.current = splitting;
   const [splitError, setSplitError] = useState<string | null>(null);
   // An error belongs to the image it was about; a new selection starts clean.
   useEffect(() => setSplitError(null), [selectedObject]);
@@ -979,20 +1021,8 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   }, [zoom]);
 
   const applyImageCrop = useCallback(() => {
-    const session = cropSessionRef.current;
-    if (!session) return;
-    const { pageId, image, origCrop } = session;
-    const changed =
-      Math.abs((image.cropX || 0) - origCrop.cropX) > 1e-3 ||
-      Math.abs((image.cropY || 0) - origCrop.cropY) > 1e-3 ||
-      Math.abs((image.width || 0) - origCrop.width) > 1e-3 ||
-      Math.abs((image.height || 0) - origCrop.height) > 1e-3;
-    teardownCropSession(false, true);
-    if (changed) {
-      saveHistory(pageId);
-      bumpSelection();
-    }
-  }, [teardownCropSession, saveHistory]);
+    commitCropSession(true);
+  }, [commitCropSession]);
 
   const cancelImageCrop = useCallback(() => {
     teardownCropSession(true, true);
@@ -1025,7 +1055,8 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       !pageId ||
       !(image instanceof fabric.FabricImage) ||
       cropSessionRef.current ||
-      pixelateSessionRef.current
+      pixelateSessionRef.current ||
+      splittingRef.current
     ) {
       return;
     }
@@ -1094,6 +1125,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
 
     image.controls = cropControls;
     image._render = function (this: fabric.FabricImage, ctx: CanvasRenderingContext2D) {
+      // Only paint the dimmed overlay and grid on the live editor canvas,
+      // never onto offscreen export/thumbnail canvases created by `toDataURL`.
+      if (ctx !== canvas.getContext()) {
+        origRender.call(this, ctx);
+        return;
+      }
       renderImageWithCropOverlay(ctx, this, origRender, naturalWidth, naturalHeight, zoomRef.current);
     };
     image.set({
@@ -1246,8 +1283,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     }
   }, [updateUndoRedoState]);
 
-  const undo = useCallback(() => restoreFromHistory(-1), [restoreFromHistory]);
-  const redo = useCallback(() => restoreFromHistory(1), [restoreFromHistory]);
+  const undo = useCallback(() => {
+    if (cropSessionRef.current) teardownCropSession(true, false);
+    restoreFromHistory(-1);
+  }, [restoreFromHistory, teardownCropSession]);
+  const redo = useCallback(() => {
+    if (cropSessionRef.current) teardownCropSession(true, false);
+    restoreFromHistory(1);
+  }, [restoreFromHistory, teardownCropSession]);
 
   // ── Canvas size ─────────────────────────────────────────────────────
 
@@ -1273,6 +1316,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
 
   const setCanvasSize = useCallback(
     (width: number, height: number, options?: { reflow?: boolean }) => {
+      if (cropSessionRef.current) teardownCropSession(true, false);
       const from = getCanvasSize();
       const to = { width, height };
 
@@ -1305,11 +1349,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       }
       onChangeRef.current();
     },
-    [applyDimensions, getCanvasSize, updateUndoRedoState]
+    [applyDimensions, getCanvasSize, updateUndoRedoState, teardownCropSession]
   );
 
   // Restores the frame and every page's artwork together.
   const undoResize = useCallback(() => {
+    if (cropSessionRef.current) teardownCropSession(true, false);
     const snapshot = resizeSnapshotRef.current;
     if (!snapshot) return;
     resizeSnapshotRef.current = null;
@@ -1328,7 +1373,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         onChangeRef.current();
       });
     }
-  }, [applyDimensions, updateUndoRedoState]);
+  }, [applyDimensions, updateUndoRedoState, teardownCropSession]);
 
   // ── Zoom ────────────────────────────────────────────────────────────
 
@@ -1400,20 +1445,22 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   // ── Serialization ───────────────────────────────────────────────────
 
   const getCanvasJSON = useCallback(() => {
+    const pageId = activeCanvasIdRef.current;
     const canvas = getActiveCanvas();
-    if (!canvas) return "{}";
-    return JSON.stringify(canvas.toJSON());
-  }, [getActiveCanvas]);
+    if (!canvas || !pageId) return "{}";
+    return serializeCanvasStable(pageId, canvas);
+  }, [getActiveCanvas, serializeCanvasStable]);
 
   const getCanvasJSONForPage = useCallback((pageId: string) => {
     const canvas = canvasMapRef.current.get(pageId);
     if (!canvas) return "{}";
-    return JSON.stringify(canvas.toJSON());
-  }, []);
+    return serializeCanvasStable(pageId, canvas);
+  }, [serializeCanvasStable]);
 
   // Keep Fabric's live objects, pointer gesture and focused textarea for moves.
   // Structural edits use the full Fabric loader, which knows how to revive assets.
   const applyRemoteMove = useCallback((pageId: string, before: string, after: string) => {
+    if (cropSessionRef.current?.pageId === pageId) return false;
     const canvas = canvasMapRef.current.get(pageId);
     if (!canvas) return false;
     const {objects: old, ...oldPage} = readCanvas(before);
@@ -1445,6 +1492,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
 
   const loadTemplate = useCallback(
     (template: Template) => {
+      if (cropSessionRef.current) teardownCropSession(true, false);
       // The template brings its own frame and artwork, so nothing is reflowed.
       applyDimensions(template.width, template.height);
       resizeSnapshotRef.current = null;
@@ -1467,7 +1515,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         });
       }
     },
-    [applyDimensions, getActiveCanvas, updateUndoRedoState]
+    [applyDimensions, getActiveCanvas, updateUndoRedoState, teardownCropSession]
   );
 
   // ── Brand kit ───────────────────────────────────────────────────────
@@ -1478,6 +1526,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   // who does not like the result presses Cmd+Z once.
   const applyBrandKit = useCallback(
     (kit: BrandKit) => {
+      if (cropSessionRef.current) teardownCropSession(true, false);
       const canvas = getActiveCanvas();
       const pageId = activeCanvasIdRef.current;
       if (!canvas || !pageId) return;
@@ -1510,7 +1559,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       saveHistory(pageId);
       bumpSelection();
     },
-    [getActiveCanvas, saveHistory]
+    [getActiveCanvas, saveHistory, teardownCropSession]
   );
 
   // ── Keyboard shortcuts ──────────────────────────────────────────────
@@ -1518,6 +1567,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   useEffect(() => listenToCanvasClipboard(getActiveCanvas, (canvas, change) => {
     const pageId = activeCanvasIdRef.current;
     if (!pageId || isRestoringRef.current.has(pageId)) return;
+    if (cropSessionRef.current) teardownCropSession(true, false);
     // A multi-layer cut or paste is one undoable edit and one autosave.
     isRestoringRef.current.add(pageId);
     try {
@@ -1527,7 +1577,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.requestRenderAll();
       saveHistory(pageId);
     }
-  }), [getActiveCanvas, saveHistory]);
+  }), [getActiveCanvas, saveHistory, teardownCropSession]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -1538,11 +1588,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
         Boolean(target?.isContentEditable);
+      const inInteractive = inField || Boolean(target?.closest("button, a, [role='button']"));
       if (pixelateSessionRef.current) {
         if (e.key === "Escape") {
           e.preventDefault();
           cancelPixelateBrush();
-        } else if (e.key === "Enter" && !inField) {
+        } else if (e.key === "Enter" && !inInteractive) {
           e.preventDefault();
           void applyPixelateBrush();
         } else if (meta && e.key.toLowerCase() === "z" && !e.shiftKey) {
@@ -1561,7 +1612,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         if (e.key === "Escape") {
           e.preventDefault();
           cancelImageCrop();
-        } else if (e.key === "Enter" && !inField) {
+        } else if (e.key === "Enter" && !inInteractive) {
           e.preventDefault();
           applyImageCrop();
         }
