@@ -16,6 +16,7 @@ import {
   isResizeControlKey,
   type TapRecord,
 } from "../lib/image-crop";
+import { attachAlignmentGuides } from "../lib/alignment-guides";
 import * as fabric from "fabric";
 import { useEditor } from "../context";
 import type { Page } from "../types";
@@ -56,6 +57,8 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
   onActivateRef.current = onActivate;
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  const sizeRef = useRef({ width, height });
+  sizeRef.current = { width, height };
   const cropActiveRef = useRef(cropActive);
   cropActiveRef.current = cropActive;
   const startImageCropRef = useRef(startImageCrop);
@@ -84,6 +87,8 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
     // like the rest of the interface (the canvas cannot read a CSS variable).
     const selection =
       getComputedStyle(document.documentElement).getPropertyValue("--selection").trim() || "#4977ed";
+    const guideColor =
+      getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#df3656";
 
     // Custom control appearance — applied per-object via object:added
     const CONTROL_STYLE = {
@@ -271,8 +276,14 @@ function FabricPage({page, width, height, scrollAreaRef, onActivate, saved}: Pag
 
     fabricRef.current = c;
     const stopWatchingDrag = scrollAreaRef.current && watchDragScroll(c, scrollAreaRef.current);
+    const stopAlignmentGuides = attachAlignmentGuides(c, {
+      getSize: () => sizeRef.current,
+      getZoom: () => zoomRef.current,
+      color: guideColor,
+    });
 
     return () => {
+      stopAlignmentGuides();
       stopWatchingDrag?.();
       stopDrag?.();
       stopPagePreview?.();
