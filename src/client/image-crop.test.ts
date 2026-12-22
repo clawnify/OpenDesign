@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as fabric from "fabric";
 import {
   computeCropBoxDrag,
   cropBoxCanvasCenter,
   isDoubleTapOnResizeHandle,
   isResizeControlKey,
+  withRestoredCrop,
 } from "./lib/image-crop";
 
 test("isDoubleTapOnResizeHandle detects two quick taps on resize handles of the same image", () => {
@@ -127,4 +129,40 @@ test("cropBoxCanvasCenter keeps underlying photo stationary under scale, rotatio
 
   // With horizontal flip [-1, 0, 0, 1, 500, 400]: local +50 X shifts canvas -50 X -> (450, 400).
   assert.deepEqual(cropBoxCanvasCenter(prev, next, [-1, 0, 0, 1, 500, 400]), { x: 450, y: 400 });
+});
+
+test("withRestoredCrop serializes pre-crop state during an active crop and restores live crop after", () => {
+  const fakeEl = { width: 400, height: 300, naturalWidth: 400, naturalHeight: 300 } as HTMLImageElement;
+  const img = new fabric.FabricImage(fakeEl, { width: 400, height: 300 });
+  const origCenter = new fabric.Point(500, 400);
+  img.setPositionByOrigin(origCenter, "center", "center");
+  const origCrop = { cropX: 0, cropY: 0, width: 400, height: 300 };
+
+  // Simulate an uncommitted in-progress crop
+  img.set({ cropX: 50, cropY: 40, width: 220, height: 180 });
+  const liveCenter = new fabric.Point(460, 380);
+  img.setPositionByOrigin(liveCenter, "center", "center");
+
+  const serialized = withRestoredCrop(img, origCrop, origCenter, { width: 400, height: 300 }, () => ({
+    cropX: img.cropX,
+    cropY: img.cropY,
+    width: img.width,
+    height: img.height,
+    center: img.getCenterPoint(),
+  }));
+
+  assert.equal(serialized.cropX, 0);
+  assert.equal(serialized.cropY, 0);
+  assert.equal(serialized.width, 400);
+  assert.equal(serialized.height, 300);
+  assert.ok(Math.abs(serialized.center.x - 500) < 1e-6);
+  assert.ok(Math.abs(serialized.center.y - 400) < 1e-6);
+
+  // Live in-progress crop must be restored afterward
+  assert.equal(img.cropX, 50);
+  assert.equal(img.cropY, 40);
+  assert.equal(img.width, 220);
+  assert.equal(img.height, 180);
+  assert.ok(Math.abs(img.getCenterPoint().x - 460) < 1e-6);
+  assert.ok(Math.abs(img.getCenterPoint().y - 380) < 1e-6);
 });

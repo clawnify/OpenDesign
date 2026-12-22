@@ -16,6 +16,7 @@ import {
   createCropControls,
   cropBoxCanvasCenter,
   renderImageWithCropOverlay,
+  withRestoredCrop,
   type CropBox,
 } from "../lib/image-crop";
 import {
@@ -274,23 +275,13 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     if (!session || session.pageId !== pageId || !canvas.getObjects().includes(session.image)) {
       return JSON.stringify(canvas.toJSON());
     }
-    // Never serialize an uncommitted in-progress crop into autosave or history.
-    const { image, origCrop, origCenter } = session;
-    const liveCrop: CropBox = {
-      cropX: image.cropX || 0,
-      cropY: image.cropY || 0,
-      width: image.width || session.naturalWidth,
-      height: image.height || session.naturalHeight,
-    };
-    const liveCenter = image.getCenterPoint();
-    image.set({ cropX: origCrop.cropX, cropY: origCrop.cropY, width: origCrop.width, height: origCrop.height });
-    image.setPositionByOrigin(origCenter, "center", "center");
-    try {
-      return JSON.stringify(canvas.toJSON());
-    } finally {
-      image.set({ cropX: liveCrop.cropX, cropY: liveCrop.cropY, width: liveCrop.width, height: liveCrop.height });
-      image.setPositionByOrigin(liveCenter, "center", "center");
-    }
+    return withRestoredCrop(
+      session.image,
+      session.origCrop,
+      session.origCenter,
+      { width: session.naturalWidth, height: session.naturalHeight },
+      () => JSON.stringify(canvas.toJSON()),
+    );
   }, []);
 
   const saveHistory = useCallback((pageId: string, transfer?: readonly [string, string], immediate = false) => {
@@ -439,6 +430,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
 
   const addText = useCallback(
     (preset: "heading" | "subheading" | "body") => {
+      if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       if (!canvas) return;
       const cfg = TEXT_PRESETS[preset];
@@ -457,13 +449,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.setActiveObject(text);
       canvas.requestRenderAll();
     },
-    [getActiveCanvas, canvasWidth, canvasHeight]
+    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession]
   );
 
   // ── Shapes ──────────────────────────────────────────────────────────
 
   const addShape = useCallback(
     (type: "rect" | "circle" | "line" | "triangle") => {
+      if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       if (!canvas) return;
       let obj: fabric.FabricObject;
@@ -513,13 +506,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.setActiveObject(obj);
       canvas.requestRenderAll();
     },
-    [getActiveCanvas, canvasWidth, canvasHeight]
+    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession]
   );
 
   // ── Images ──────────────────────────────────────────────────────────
 
   const addImage = useCallback(
     async (url: string) => {
+      if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       if (!canvas) return;
       try {
@@ -542,11 +536,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         console.error("Failed to load image:", e);
       }
     },
-    [getActiveCanvas, canvasWidth, canvasHeight]
+    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession]
   );
 
   const addSvg = useCallback(
     async (svg: string) => {
+      if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       if (!canvas) return;
       const { objects, options } = await fabric.loadSVGFromString(svg);
@@ -566,13 +561,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.setActiveObject(element);
       canvas.requestRenderAll();
     },
-    [getActiveCanvas, canvasWidth, canvasHeight]
+    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession]
   );
 
   /** Add a transparent-background illustration, trimming empty alpha padding
    *  with Fabric crop so the selection handles hug the artwork tightly. */
   const addTrimmedImage = useCallback(
     async (url: string) => {
+      if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       if (!canvas) return;
       const img = await fabric.FabricImage.fromURL(url, { crossOrigin: "anonymous" });
@@ -606,7 +602,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.setActiveObject(img);
       canvas.requestRenderAll();
     },
-    [getActiveCanvas, canvasWidth, canvasHeight]
+    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession]
   );
 
   // ── Split into layers ───────────────────────────────────────────────
@@ -1316,7 +1312,6 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
 
   const setCanvasSize = useCallback(
     (width: number, height: number, options?: { reflow?: boolean }) => {
-      if (cropSessionRef.current) teardownCropSession(true, false);
       const from = getCanvasSize();
       const to = { width, height };
 
@@ -1326,6 +1321,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         return;
       }
       if (from.width === to.width && from.height === to.height) return;
+      if (cropSessionRef.current) commitCropSession(false);
 
       const pages = new Map<string, string>();
       for (const [pageId, canvas] of canvasMapRef.current) {
@@ -1349,7 +1345,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       }
       onChangeRef.current();
     },
-    [applyDimensions, getCanvasSize, updateUndoRedoState, teardownCropSession]
+    [applyDimensions, getCanvasSize, updateUndoRedoState, commitCropSession]
   );
 
   // Restores the frame and every page's artwork together.
@@ -1402,15 +1398,17 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
 
   const exportPNG = useCallback(
     (designName: string) => {
+      if (cropSessionRef.current) commitCropSession(true);
       const canvas = getActiveCanvas();
       if (!canvas) return;
       downloadDataURL(renderPageToPNG(canvas), `${slugify(designName)}.png`);
     },
-    [getActiveCanvas]
+    [getActiveCanvas, commitCropSession]
   );
 
   const exportAllPNG = useCallback(
     (pageIds: string[], designName: string) => {
+      if (cropSessionRef.current) commitCropSession(true);
       const canvases = canvasesForPages(pageIds);
       const slug = slugify(designName);
       // Ceiling: one download per page, staggered. Browsers drop downloads fired
@@ -1423,11 +1421,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         setTimeout(() => downloadDataURL(renderPageToPNG(canvas), `${slug}-${i + 1}.png`), i * 250);
       });
     },
-    [canvasesForPages]
+    [canvasesForPages, commitCropSession]
   );
 
   const exportPDF = useCallback(
     async (pageIds: string[], designName: string) => {
+      if (cropSessionRef.current) commitCropSession(true);
       const canvases = canvasesForPages(pageIds);
       if (canvases.length === 0) return;
       setExporting(true);
@@ -1439,7 +1438,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         setExporting(false);
       }
     },
-    [canvasesForPages, canvasWidth, canvasHeight]
+    [canvasesForPages, canvasWidth, canvasHeight, commitCropSession]
   );
 
   // ── Serialization ───────────────────────────────────────────────────
@@ -1460,18 +1459,18 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   // Keep Fabric's live objects, pointer gesture and focused textarea for moves.
   // Structural edits use the full Fabric loader, which knows how to revive assets.
   const applyRemoteMove = useCallback((pageId: string, before: string, after: string) => {
-    if (cropSessionRef.current?.pageId === pageId) return false;
     const canvas = canvasMapRef.current.get(pageId);
     if (!canvas) return false;
     const {objects: old, ...oldPage} = readCanvas(before);
     const {objects: next, ...nextPage} = readCanvas(after);
     if (!same(oldPage, nextPage) || old.length !== next.length) return false;
     const objects = new Map(canvas.getObjects().map(obj => [obj.get("layerId"), obj]));
+    const croppedImage = cropSessionRef.current?.pageId === pageId ? cropSessionRef.current.image : null;
     const moves: {object: fabric.FabricObject; geometry: Geometry}[] = [];
     for (let i = 0; i < next.length; i++) {
       if (same(old[i], next[i])) continue;
       const object = objects.get(next[i].layerId);
-      if (!object || object.group) return false;
+      if (!object || object.group || object === croppedImage) return false;
       const geometry = remoteGeometry(old[i], next[i], object);
       if (!geometry) return false;
       moves.push({object, geometry});
@@ -1480,7 +1479,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     if (moves.length) {
       canvas.requestRenderAll();
       // Undo snapshots predating a remote move would undo another editor's work.
-      historyMapRef.current.set(pageId, {entries: [{json: JSON.stringify(canvas.toJSON())}], index: 0});
+      historyMapRef.current.set(pageId, {entries: [{json: serializeCanvasStable(pageId, canvas)}], index: 0});
       if (resizeSnapshotRef.current?.pages.has(pageId)) {
         resizeSnapshotRef.current = null;
         setCanUndoResize(false);
@@ -1488,7 +1487,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       updateUndoRedoState();
     }
     return true;
-  }, [updateUndoRedoState]);
+  }, [updateUndoRedoState, serializeCanvasStable]);
 
   const loadTemplate = useCallback(
     (template: Template) => {
@@ -1526,7 +1525,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   // who does not like the result presses Cmd+Z once.
   const applyBrandKit = useCallback(
     (kit: BrandKit) => {
-      if (cropSessionRef.current) teardownCropSession(true, false);
+      if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       const pageId = activeCanvasIdRef.current;
       if (!canvas || !pageId) return;
@@ -1559,7 +1558,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       saveHistory(pageId);
       bumpSelection();
     },
-    [getActiveCanvas, saveHistory, teardownCropSession]
+    [getActiveCanvas, saveHistory, commitCropSession]
   );
 
   // ── Keyboard shortcuts ──────────────────────────────────────────────
@@ -1567,7 +1566,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   useEffect(() => listenToCanvasClipboard(getActiveCanvas, (canvas, change) => {
     const pageId = activeCanvasIdRef.current;
     if (!pageId || isRestoringRef.current.has(pageId)) return;
-    if (cropSessionRef.current) teardownCropSession(true, false);
+    if (cropSessionRef.current) commitCropSession(false);
     // A multi-layer cut or paste is one undoable edit and one autosave.
     isRestoringRef.current.add(pageId);
     try {
@@ -1577,7 +1576,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.requestRenderAll();
       saveHistory(pageId);
     }
-  }), [getActiveCanvas, saveHistory, teardownCropSession]);
+  }), [getActiveCanvas, saveHistory, commitCropSession]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {

@@ -19,6 +19,45 @@ export interface CropBox {
   height: number;
 }
 
+export interface CroppableImageLike {
+  cropX?: number;
+  cropY?: number;
+  width?: number;
+  height?: number;
+  set: (props: Record<string, unknown>) => unknown;
+  getCenterPoint: () => fabric.Point;
+  setPositionByOrigin: (pos: fabric.Point, originX: fabric.TOriginX, originY: fabric.TOriginY) => unknown;
+}
+
+/**
+ * Temporarily restore an image's pre-crop geometry while executing `fn` (e.g.
+ * `canvas.toJSON()`), then reinstate the live in-progress crop in `finally`.
+ * Guarantees autosave and undo snapshots never leak an uncommitted crop.
+ */
+export function withRestoredCrop<T>(
+  image: CroppableImageLike,
+  origCrop: CropBox,
+  origCenter: fabric.Point,
+  naturalSize: { width: number; height: number },
+  fn: () => T,
+): T {
+  const liveCrop: CropBox = {
+    cropX: image.cropX || 0,
+    cropY: image.cropY || 0,
+    width: image.width || naturalSize.width,
+    height: image.height || naturalSize.height,
+  };
+  const liveCenter = image.getCenterPoint();
+  image.set({ cropX: origCrop.cropX, cropY: origCrop.cropY, width: origCrop.width, height: origCrop.height });
+  image.setPositionByOrigin(origCenter, "center", "center");
+  try {
+    return fn();
+  } finally {
+    image.set({ cropX: liveCrop.cropX, cropY: liveCrop.cropY, width: liveCrop.width, height: liveCrop.height });
+    image.setPositionByOrigin(liveCenter, "center", "center");
+  }
+}
+
 export interface TapRecord {
   target: unknown;
   corner: string;
