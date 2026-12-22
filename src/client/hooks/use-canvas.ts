@@ -11,6 +11,13 @@ import { moveToPage, pageUnderObject, watchPagePreview } from "../lib/page-drag"
 import { downloadDataURL, exportPagesToPDF, renderPageToPNG, slugify } from "../lib/export";
 import { SPLIT_MAX_EDGE, alphaBounds, placeLayer, registration, sameBox, MIN_REGISTRATION, type Bounds } from "../lib/layers";
 import { buildImageFilters, replaceVectorColor, type ImageColorState } from "../lib/color-edits";
+import { applyZoomControlMetrics } from "../lib/image-controls";
+import {
+  createCropControls,
+  cropBoxCanvasCenter,
+  renderImageWithCropOverlay,
+  type CropBox,
+} from "../lib/image-crop";
 import {
   DEFAULT_BRUSH_SIZE,
   DEFAULT_PIXEL_SIZE,
@@ -87,6 +94,8 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   const [manualZoom, setZoom] = useState<number | null>(null);
   const [fitScale, setFitScale] = useState(1);
   const zoom = manualZoom ?? fitScale;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   const [exporting, setExporting] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
@@ -187,6 +196,64 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     setPixelateApplying(false);
   }, []);
 
+  interface CropSession {
+    pageId: string;
+    canvas: DesignCanvas;
+    image: fabric.FabricImage;
+    naturalWidth: number;
+    naturalHeight: number;
+    origCrop: CropBox;
+    origCenter: fabric.Point;
+    origControls: Record<string, fabric.Control>;
+    origRender: (ctx: CanvasRenderingContext2D) => void;
+    origObjectCaching: boolean;
+    origLockMovementX: boolean;
+    origLockMovementY: boolean;
+    prevSelection: boolean;
+    prevObjectFlags: { obj: fabric.FabricObject; selectable: boolean; evented: boolean }[];
+    detach: () => void;
+  }
+
+  const cropSessionRef = useRef<CropSession | null>(null);
+  const [cropActive, setCropActive] = useState(false);
+
+  const teardownCropSession = useCallback((restoreOriginal: boolean, reselect = true) => {
+    const session = cropSessionRef.current;
+    if (!session) return;
+    cropSessionRef.current = null;
+    session.detach();
+    const { image, canvas } = session;
+    image.controls = session.origControls;
+    image._render = session.origRender;
+    image.set({
+      objectCaching: session.origObjectCaching,
+      lockMovementX: session.origLockMovementX,
+      lockMovementY: session.origLockMovementY,
+      dirty: true,
+    });
+    if (restoreOriginal) {
+      image.set({
+        cropX: session.origCrop.cropX,
+        cropY: session.origCrop.cropY,
+        width: session.origCrop.width,
+        height: session.origCrop.height,
+        dirty: true,
+      });
+      image.setPositionByOrigin(session.origCenter, "center", "center");
+    }
+    applyZoomControlMetrics(image, zoomRef.current);
+    canvas.selection = session.prevSelection;
+    for (const { obj, selectable, evented } of session.prevObjectFlags) {
+      obj.set({ selectable, evented });
+    }
+    if (reselect && canvas.getObjects().includes(image)) {
+      canvas.setActiveObject(image);
+      setSelectedObject(image);
+    }
+    canvas.requestRenderAll();
+    setCropActive(false);
+  }, []);
+
   // Helper to get the active canvas
   const getActiveCanvas = useCallback((): fabric.Canvas | null => {
     const id = activeCanvasIdRef.current;
@@ -234,6 +301,9 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     if (pixelateSessionRef.current?.pageId === pageId) {
       teardownPixelateSession(true, false);
     }
+    if (cropSessionRef.current?.pageId === pageId) {
+      teardownCropSession(true, false);
+    }
     canvasMapRef.current.delete(pageId);
     historyMapRef.current.delete(pageId);
     updateUndoRedoState();
@@ -244,13 +314,16 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       resizeSnapshotRef.current = null;
       setCanUndoResize(false);
     }
-  }, [updateUndoRedoState, teardownPixelateSession]);
+  }, [updateUndoRedoState, teardownPixelateSession, teardownCropSession]);
 
   const setActiveCanvas = useCallback((pageId: string) => {
     const prevId = activeCanvasIdRef.current;
     if (prevId === pageId) return;
     if (pixelateSessionRef.current) {
       teardownPixelateSession(true, false);
+    }
+    if (cropSessionRef.current) {
+      teardownCropSession(true, false);
     }
 
     // Clear selection on previous canvas
@@ -266,7 +339,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     setActiveCanvasId(pageId);
     setSelectedObject(null);
     updateUndoRedoState();
-  }, [updateUndoRedoState, teardownPixelateSession]);
+  }, [updateUndoRedoState, teardownPixelateSession, teardownCropSession]);
 
   const registerCanvas = useCallback((pageId: string, canvas: DesignCanvas) => {
     canvasMapRef.current.set(pageId, canvas);
@@ -284,7 +357,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       }
     });
     canvas.on("selection:cleared", () => {
-      if (activeCanvasIdRef.current === pageId && !pixelateSessionRef.current) {
+      if (activeCanvasIdRef.current === pageId && !pixelateSessionRef.current && !cropSessionRef.current) {
         setSelectedObject(null);
       }
     });
@@ -292,6 +365,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     // History events
     canvas.on("object:added", () => saveHistory(pageId));
     canvas.on("object:modified", ({ target, action }) => {
+      if (cropSessionRef.current?.canvas === canvas) return;
       const destination = action === "drag" && pageUnderObject(canvas, target, canvasMapRef.current);
       if (!destination || isRestoringRef.current.has(destination.id)) {
         saveHistory(pageId, undefined, action === "drag");
@@ -893,6 +967,148 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     }
   }, [pixelateApplying, cancelPixelateBrush, teardownPixelateSession, saveHistory]);
 
+  // ── Image crop ──────────────────────────────────────────────────────
+
+  useEffect(() => () => teardownCropSession(true, false), [teardownCropSession]);
+
+  useEffect(() => {
+    const session = cropSessionRef.current;
+    if (!session) return;
+    applyZoomControlMetrics(session.image, zoom, { padding: 0 });
+    session.canvas.requestRenderAll();
+  }, [zoom]);
+
+  const applyImageCrop = useCallback(() => {
+    const session = cropSessionRef.current;
+    if (!session) return;
+    const { pageId, image, origCrop } = session;
+    const changed =
+      Math.abs((image.cropX || 0) - origCrop.cropX) > 1e-3 ||
+      Math.abs((image.cropY || 0) - origCrop.cropY) > 1e-3 ||
+      Math.abs((image.width || 0) - origCrop.width) > 1e-3 ||
+      Math.abs((image.height || 0) - origCrop.height) > 1e-3;
+    teardownCropSession(false, true);
+    if (changed) {
+      saveHistory(pageId);
+      bumpSelection();
+    }
+  }, [teardownCropSession, saveHistory]);
+
+  const cancelImageCrop = useCallback(() => {
+    teardownCropSession(true, true);
+  }, [teardownCropSession]);
+
+  const resetImageCrop = useCallback(() => {
+    const session = cropSessionRef.current;
+    if (!session) return;
+    const { image, canvas, naturalWidth, naturalHeight } = session;
+    const prevCrop: CropBox = {
+      cropX: image.cropX || 0,
+      cropY: image.cropY || 0,
+      width: image.width || naturalWidth,
+      height: image.height || naturalHeight,
+    };
+    const nextCrop: CropBox = { cropX: 0, cropY: 0, width: naturalWidth, height: naturalHeight };
+    const center = cropBoxCanvasCenter(prevCrop, nextCrop, image.calcTransformMatrix());
+    image.set({ ...nextCrop, dirty: true });
+    image.setPositionByOrigin(new fabric.Point(center.x, center.y), "center", "center");
+    image.setCoords();
+    canvas.requestRenderAll();
+  }, []);
+
+  const startImageCrop = useCallback((explicitTarget?: fabric.FabricImage) => {
+    const canvas = getActiveCanvas() as DesignCanvas | null;
+    const pageId = activeCanvasIdRef.current;
+    const image = explicitTarget ?? selectedObject;
+    if (
+      !canvas ||
+      !pageId ||
+      !(image instanceof fabric.FabricImage) ||
+      cropSessionRef.current ||
+      pixelateSessionRef.current
+    ) {
+      return;
+    }
+    if (!explicitTarget && canvas.getActiveObjects().length !== 1) return;
+
+    const el = ((image as unknown as { _originalElement?: HTMLImageElement })._originalElement
+      ?? image.getElement()) as HTMLImageElement | null;
+    const naturalWidth = Math.max(1, Math.round(el?.naturalWidth || el?.width || image.width || 1));
+    const naturalHeight = Math.max(1, Math.round(el?.naturalHeight || el?.height || image.height || 1));
+
+    const origCrop: CropBox = {
+      cropX: image.cropX || 0,
+      cropY: image.cropY || 0,
+      width: image.width || naturalWidth,
+      height: image.height || naturalHeight,
+    };
+    const origCenter = image.getCenterPoint();
+    const origControls = image.controls;
+    const origRender = image._render;
+    const origObjectCaching = Boolean(image.objectCaching);
+    const origLockMovementX = Boolean(image.lockMovementX);
+    const origLockMovementY = Boolean(image.lockMovementY);
+    const prevSelection = canvas.selection;
+    const prevObjectFlags = canvas
+      .getObjects()
+      .filter((obj) => obj !== image)
+      .map((obj) => ({
+        obj,
+        selectable: Boolean(obj.selectable),
+        evented: Boolean(obj.evented),
+      }));
+
+    const cropControls = createCropControls(
+      naturalWidth,
+      naturalHeight,
+      () => zoomRef.current,
+      () => canvas.requestRenderAll(),
+    );
+
+    const offDown = canvas.on("mouse:down", (opt) => {
+      if (opt.target !== image) {
+        applyImageCrop();
+      }
+    });
+
+    cropSessionRef.current = {
+      pageId,
+      canvas,
+      image,
+      naturalWidth,
+      naturalHeight,
+      origCrop,
+      origCenter,
+      origControls,
+      origRender,
+      origObjectCaching,
+      origLockMovementX,
+      origLockMovementY,
+      prevSelection,
+      prevObjectFlags,
+      detach: offDown,
+    };
+
+    canvas.selection = false;
+    for (const { obj } of prevObjectFlags) obj.set({ selectable: false, evented: false });
+
+    image.controls = cropControls;
+    image._render = function (this: fabric.FabricImage, ctx: CanvasRenderingContext2D) {
+      renderImageWithCropOverlay(ctx, this, origRender, naturalWidth, naturalHeight, zoomRef.current);
+    };
+    image.set({
+      objectCaching: false,
+      lockMovementX: true,
+      lockMovementY: true,
+      dirty: true,
+    });
+    applyZoomControlMetrics(image, zoomRef.current, { padding: 0 });
+    canvas.setActiveObject(image);
+    setSelectedObject(image);
+    canvas.requestRenderAll();
+    setCropActive(true);
+  }, [getActiveCanvas, selectedObject, applyImageCrop]);
+
   // ── Background ──────────────────────────────────────────────────────
 
   const setBackground = useCallback(
@@ -1341,6 +1557,16 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         }
         return;
       }
+      if (cropSessionRef.current) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          cancelImageCrop();
+        } else if (e.key === "Enter" && !inField) {
+          e.preventDefault();
+          applyImageCrop();
+        }
+        return;
+      }
       if (inField) return;
       if (meta && e.key === "z" && !e.shiftKey) {
         e.preventDefault();
@@ -1361,7 +1587,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [undo, redo, changeLayer, deleteSelected, cancelPixelateBrush, applyPixelateBrush, undoPixelateStroke]);
+  }, [undo, redo, changeLayer, deleteSelected, cancelPixelateBrush, applyPixelateBrush, undoPixelateStroke, cancelImageCrop, applyImageCrop]);
 
   function isTextEditing(): boolean {
     const canvas = getActiveCanvas();
@@ -1412,6 +1638,11 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     clearPixelateStrokes,
     applyPixelateBrush,
     cancelPixelateBrush,
+    cropActive,
+    startImageCrop,
+    applyImageCrop,
+    resetImageCrop,
+    cancelImageCrop,
     setBackground,
     updateSelectedObject,
     replaceSelectedVectorColor,
