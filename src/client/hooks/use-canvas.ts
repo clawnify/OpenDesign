@@ -347,6 +347,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         saveHistory(pending.pageId);
       }
     }
+    // A nudge is an edit on top of any resize snapshot and must dirty autosave
+    // immediately so a remote refresh within the history debounce window cannot
+    // drop the unsaved move.
+    if (resizeSnapshotRef.current) {
+      resizeSnapshotRef.current = null;
+      setCanUndoResize(false);
+    }
+    onChangeRef.current();
     const timer = setTimeout(() => {
       if (nudgeCommitRef.current?.timer === timer) {
         nudgeCommitRef.current = null;
@@ -443,6 +451,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     });
 
     // History events
+    canvas.on("mouse:down", () => flushNudgeHistory(pageId));
     canvas.on("object:added", () => saveHistory(pageId));
     canvas.on("object:modified", ({ target, action }) => {
       if (cropSessionRef.current?.canvas === canvas) return;
@@ -473,12 +482,13 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
     historyMapRef.current.set(pageId, { entries: [{json}], index: 0 });
     updateUndoRedoState();
     return watchPagePreview(canvas, canvasMapRef.current);
-  }, [saveHistory, setActiveCanvas, updateUndoRedoState]);
+  }, [saveHistory, flushNudgeHistory, setActiveCanvas, updateUndoRedoState]);
 
   // ── Text ────────────────────────────────────────────────────────────
 
   const addText = useCallback(
     (preset: "heading" | "subheading" | "body") => {
+      flushNudgeHistory();
       if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       if (!canvas) return;
@@ -498,13 +508,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.setActiveObject(text);
       canvas.requestRenderAll();
     },
-    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession]
+    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession, flushNudgeHistory]
   );
 
   // ── Shapes ──────────────────────────────────────────────────────────
 
   const addShape = useCallback(
     (type: "rect" | "circle" | "line" | "triangle") => {
+      flushNudgeHistory();
       if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       if (!canvas) return;
@@ -555,13 +566,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.setActiveObject(obj);
       canvas.requestRenderAll();
     },
-    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession]
+    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession, flushNudgeHistory]
   );
 
   // ── Images ──────────────────────────────────────────────────────────
 
   const addImage = useCallback(
     async (url: string) => {
+      flushNudgeHistory();
       if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       if (!canvas) return;
@@ -585,11 +597,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         console.error("Failed to load image:", e);
       }
     },
-    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession]
+    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession, flushNudgeHistory]
   );
 
   const addSvg = useCallback(
     async (svg: string) => {
+      flushNudgeHistory();
       if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       if (!canvas) return;
@@ -610,13 +623,14 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.setActiveObject(element);
       canvas.requestRenderAll();
     },
-    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession]
+    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession, flushNudgeHistory]
   );
 
   /** Add a transparent-background illustration, trimming empty alpha padding
    *  with Fabric crop so the selection handles hug the artwork tightly. */
   const addTrimmedImage = useCallback(
     async (url: string) => {
+      flushNudgeHistory();
       if (cropSessionRef.current) commitCropSession(false);
       const canvas = getActiveCanvas();
       if (!canvas) return;
@@ -651,7 +665,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.setActiveObject(img);
       canvas.requestRenderAll();
     },
-    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession]
+    [getActiveCanvas, canvasWidth, canvasHeight, commitCropSession, flushNudgeHistory]
   );
 
   // ── Split into layers ───────────────────────────────────────────────
@@ -1197,6 +1211,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
 
   const setBackground = useCallback(
     (type: "color" | "gradient" | "image", value: string) => {
+      flushNudgeHistory();
       const canvas = getActiveCanvas();
       const pageId = activeCanvasIdRef.current;
       if (!canvas || !pageId) return;
@@ -1220,7 +1235,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         });
       }
     },
-    [getActiveCanvas, canvasWidth, canvasHeight, saveHistory]
+    [getActiveCanvas, canvasWidth, canvasHeight, saveHistory, flushNudgeHistory]
   );
 
   // ── Object manipulation ─────────────────────────────────────────────
@@ -1235,6 +1250,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
 
   const updateSelectedObject = useCallback(
     (props: Record<string, unknown>) => {
+      flushNudgeHistory();
       const canvas = getActiveCanvas();
       const pageId = activeCanvasIdRef.current;
       if (!canvas || !selectedObject || !pageId) return;
@@ -1248,11 +1264,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       saveHistory(pageId);
       bumpSelection();
     },
-    [getActiveCanvas, selectedObject, saveHistory]
+    [getActiveCanvas, selectedObject, saveHistory, flushNudgeHistory]
   );
 
   const replaceSelectedVectorColor = useCallback(
     (fromHex: string, toHex: string) => {
+      flushNudgeHistory();
       const canvas = getActiveCanvas();
       const pageId = activeCanvasIdRef.current;
       if (!canvas || !pageId || !(selectedObject instanceof fabric.Group)) return;
@@ -1261,11 +1278,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       saveHistory(pageId);
       bumpSelection();
     },
-    [getActiveCanvas, selectedObject, saveHistory]
+    [getActiveCanvas, selectedObject, saveHistory, flushNudgeHistory]
   );
 
   const setSelectedImageColors = useCallback(
     (state: ImageColorState) => {
+      flushNudgeHistory();
       const canvas = getActiveCanvas();
       const pageId = activeCanvasIdRef.current;
       if (!canvas || !pageId || !(selectedObject instanceof fabric.FabricImage)) return;
@@ -1275,11 +1293,12 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       saveHistory(pageId);
       bumpSelection();
     },
-    [getActiveCanvas, selectedObject, saveHistory]
+    [getActiveCanvas, selectedObject, saveHistory, flushNudgeHistory]
   );
 
   const changeLayer = useCallback(
     (action: "front" | "forward" | "backward" | "back") => {
+      flushNudgeHistory();
       const canvas = getActiveCanvas();
       const pageId = activeCanvasIdRef.current;
       if (!canvas || !selectedObject || !pageId) return;
@@ -1292,7 +1311,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       saveHistory(pageId);
       bumpSelection();
     },
-    [getActiveCanvas, selectedObject, saveHistory]
+    [getActiveCanvas, selectedObject, saveHistory, flushNudgeHistory]
   );
 
   const deleteSelected = useCallback(() => {
@@ -1634,6 +1653,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
   useEffect(() => listenToCanvasClipboard(getActiveCanvas, (canvas, change) => {
     const pageId = activeCanvasIdRef.current;
     if (!pageId || isRestoringRef.current.has(pageId)) return;
+    flushNudgeHistory();
     if (cropSessionRef.current) commitCropSession(false);
     // A multi-layer cut or paste is one undoable edit and one autosave.
     isRestoringRef.current.add(pageId);
@@ -1644,7 +1664,7 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
       canvas.requestRenderAll();
       saveHistory(pageId);
     }
-  }), [getActiveCanvas, saveHistory, commitCropSession]);
+  }), [getActiveCanvas, saveHistory, commitCropSession, flushNudgeHistory]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -1686,8 +1706,10 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         return;
       }
       if (inField) return;
-      const inMenu = Boolean(target?.closest("[role='menu'], [role='listbox'], [role='radiogroup'], [role='tablist'], [role='slider']"));
-      const nudge = !inMenu ? arrowNudgeDelta(e) : null;
+      const inPopupOrControl = Boolean(
+        target?.closest("[role='menu'], [role='listbox'], [role='radiogroup'], [role='tablist'], [role='slider'], [role='dialog'], dialog, .menu")
+      );
+      const nudge = !inPopupOrControl ? arrowNudgeDelta(e) : null;
       if (nudge && !isTextEditing()) {
         const canvas = getActiveCanvas();
         const pageId = activeCanvasIdRef.current;
