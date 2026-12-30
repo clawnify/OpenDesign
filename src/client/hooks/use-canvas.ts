@@ -1321,7 +1321,8 @@ export function useCanvasState(onChange: (immediate?: boolean) => void = () => {
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLSelectElement ||
-        Boolean(target?.isContentEditable);
+        Boolean(target?.isContentEditable) ||
+        Boolean(target?.closest?.("dialog, [role=dialog], [role=alertdialog]"));
       if (pixelateSessionRef.current) {
         if (e.key === "Escape") {
           e.preventDefault();

@@ -331,6 +331,13 @@ body {
     background: var(--danger-tint);
     color: var(--danger);
   }
+  .btn-danger {
+    background: var(--danger-solid);
+    color: var(--on-accent);
+  }
+  .btn-danger:not(:disabled):hover {
+    opacity: 0.92;
+  }
 
   /* Inputs: an inset ring, so focus never shifts layout by a pixel. */
   .field {

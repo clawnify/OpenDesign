@@ -4,6 +4,7 @@ import type { Design, Template } from "../types";
 import { api } from "../api";
 import { TemplateCard } from "./template-card";
 import { CanvasPreview } from "./canvas-preview";
+import { ConfirmDeleteDialog } from "./confirm-delete-dialog";
 
 interface HomeProps {
   designs: Design[];
@@ -26,6 +27,7 @@ export function Home({
 }: HomeProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   const handleCreate = useCallback(async () => {
     const id = await createDesign();
@@ -141,7 +143,7 @@ export function Home({
                       aria-label="Delete"
                       onClick={(e) => {
                         e.stopPropagation();
-                        deleteDesign(d.id);
+                        setPendingDelete({ id: d.id, name: d.name });
                       }}
                     >
                       <Trash2 size={14} />
@@ -178,6 +180,14 @@ export function Home({
           </>
         )}
       </div>
+      <ConfirmDeleteDialog
+        design={pendingDelete}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={async (id) => {
+          await deleteDesign(id);
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 }
