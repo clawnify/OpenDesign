@@ -8,3 +8,4 @@ uploads/
 .wrangler/
 .test-build/
 src/server/render-bundle.generated.ts
+data/
