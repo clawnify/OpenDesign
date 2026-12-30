@@ -80,7 +80,7 @@ echo 'OPENROUTER_API_KEY=sk-or-...' > .env
 Append `?agent=true` to the URL:
 
 ```
-http://localhost:5178/?agent=true
+http://localhost:5173/?agent=true
 ```
 
 This activates an agent-friendly UI with:
@@ -95,20 +95,39 @@ Claude Code can interact with the design editor through the REST API:
 
 ```bash
 # Create a new design
-curl -X POST http://localhost:3006/api/designs \
+curl -X POST http://localhost:8787/api/designs \
   -H "Content-Type: application/json" \
   -d '{"name": "Q1 Results", "width": 1080, "height": 1080}'
 
 # Load a template
-curl http://localhost:3006/api/templates/1
+curl http://localhost:8787/api/templates/1
 
 # Update design with canvas JSON
-curl -X PUT http://localhost:3006/api/designs/1 \
+curl -X PUT http://localhost:8787/api/designs/1 \
   -H "Content-Type: application/json" \
   -d '{"canvas_json": "{...}"}'
 ```
 
 AI assistants with browser access can also use it to visually interact with the editor — navigate, click templates, edit text, and export PNGs.
+
+## Run it on your own server
+
+```bash
+pnpm install
+pnpm start
+```
+
+This builds the app and serves it at `http://127.0.0.1:8080`. Your data stays on that machine, in the `data/` folder. Use another port with `pnpm start --port 9000`.
+
+Before anyone else uses it:
+
+- **Put a sign-in in front of it.** The app has none, so whoever can reach it can read and change everything. It only answers on the machine itself: open it to your team through a reverse proxy that asks people to log in.
+- **Have the proxy remove incoming `X-Clawnify-*` headers.** On Clawnify they say who is making a request, and the app trusts them.
+- **Back up `data/`.** Stop the app, copy the folder, then update. `pnpm start` creates new tables, but it does not add new columns to the tables you already have.
+
+It runs as one process on one machine, on a runtime made for development. That suits one team, not a public website.
+
+Rendering a design to an image over the API runs through Clawnify, so it stays off in your own copy. Exporting from the editor works. The AI image tools need your own `OPENROUTER_API_KEY` in `.dev.vars`.
 
 ## Tech Stack
 
@@ -117,7 +136,7 @@ AI assistants with browser access can also use it to visually interact with the 
 | **Frontend** | Preact, TypeScript, Tailwind CSS v4, Vite |
 | **Canvas** | Fabric.js v6 (retina rendering, object manipulation) |
 | **Backend** | Hono, Node.js |
-| **Database** | SQLite (better-sqlite3) |
+| **Database** | SQLite |
 | **Fonts** | Google Fonts (WebFontLoader) |
 | **Icons** | Lucide |
 
