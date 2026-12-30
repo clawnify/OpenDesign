@@ -1,12 +1,14 @@
 import { useState } from "preact/hooks";
 import { Trash2, Edit3, Plus } from "lucide-preact";
 import { useEditor } from "../context";
+import { ConfirmDeleteDialog } from "./confirm-delete-dialog";
 
 export function DesignList() {
   const { designs, activeDesign, createDesign, loadDesign, deleteDesign, renameDesign, navigate } =
     useEditor();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string } | null>(null);
 
   const startRename = (id: string, name: string) => {
     setEditingId(id);
@@ -85,7 +87,7 @@ export function DesignList() {
               aria-label="Delete"
               onClick={(e) => {
                 e.stopPropagation();
-                deleteDesign(d.id);
+                setPendingDelete({ id: d.id, name: d.name });
               }}
             >
               <Trash2 size={14} />
@@ -93,6 +95,14 @@ export function DesignList() {
           </div>
         </div>
       ))}
+      <ConfirmDeleteDialog
+        design={pendingDelete}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={async (id) => {
+          await deleteDesign(id);
+          setPendingDelete(null);
+        }}
+      />
     </div>
   );
 }

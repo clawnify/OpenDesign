@@ -174,6 +174,7 @@ export function useDesigns(
       }
     } catch (e) {
       console.error("Failed to delete:", e);
+      throw e;
     }
   }, [updatePages]);
 
